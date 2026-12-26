@@ -1,5 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Case Room</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="PM interview role-play simulator. Practice product management case interviews with AI clients who reveal facts only when asked. Covers freelance kickoffs, strategy cases, execution and prioritization. The client speaks aloud and you can record your answers or type them. Features live and practice modes, scoring rubric, hidden facts, curveballs, and detailed scorecards. Create custom interview cases.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -221,6 +227,8 @@ textarea.live { border-color: var(--bad); }
 @keyframes blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } .mic.on i { animation: none; } }
 </style>
+</head>
+<body>
 
 <header class="topbar">
   <div class="wrap">
@@ -825,6 +833,20 @@ function normalizeClient(c, s, raw) {
   try { GUIDE = JSON.parse(document.getElementById("guide-data").textContent); } catch (e) { GUIDE = {}; }
   CASES.forEach(prepareCase);
 
+  var CUSTOM_CASES_KEY = "caseroom.custom-cases";
+  function loadCustomCases() { try { return JSON.parse(localStorage.getItem(CUSTOM_CASES_KEY) || "[]"); } catch (e) { return []; } }
+  function saveCustomCases(arr) { try { localStorage.setItem(CUSTOM_CASES_KEY, JSON.stringify(arr)); } catch (e) {} }
+  function mergeCustomCases() {
+    var custom = loadCustomCases();
+    custom.forEach(function (c) { if (!caseById(c.id)) { prepareCase(c); CASES.push(c); } });
+  }
+  function removeCustomCase(id) {
+    var arr = loadCustomCases().filter(function (c) { return c.id !== id; });
+    saveCustomCases(arr);
+    CASES = CASES.filter(function (c) { return c.id !== id; });
+  }
+  mergeCustomCases();
+
   var app = document.getElementById("app");
   var sample = null;          // live client, when available
   var liveBlocked = false;    // viewer declined or sampling unavailable
@@ -964,6 +986,60 @@ function normalizeClient(c, s, raw) {
     renderLibrary();
   }
 
+  /* ---------- Create custom case ---------- */
+  var creatingCase = false, createErr = "";
+
+  function renderCreateCase() {
+    var sec = el("div", { style: "margin-block:8px 18px" });
+    if (!creatingCase) {
+      sec.appendChild(el("button", { class: "btn primary", text: "+ Create a custom case", onclick: function () { creatingCase = true; render(); } }));
+      if (!sample && !liveBlocked) { var n = el("span", { class: "move-hint", style: "margin-left:12px" }); n.textContent = "AI case generation needs the claude.ai viewer."; sec.appendChild(n); }
+      return sec;
+    }
+    var form = el("div", { class: "card", style: "max-width:640px" });
+    form.appendChild(el("h3", { text: "Create a custom case" }));
+    form.appendChild(el("p", { class: "move-hint", text: "Describe the scenario and Claude will generate a full case with hidden facts, curveballs, milestones, and scoring rubric." }));
+    var descTA = el("textarea", { id: "cc-desc", placeholder: "e.g. A Series B fintech startup needs to decide whether to build a lending product or expand their payments platform internationally. The CEO is aggressive and wants both.", style: "min-height:100px" });
+    var typeIn = el("input", { id: "cc-type", placeholder: "e.g. Product Strategy, Execution, Freelance kickoff", value: "Custom" });
+    var diffSel = el("select", { id: "cc-diff" }, [el("option", { value: "1", text: "Level 1 (easy)" }), el("option", { value: "2", text: "Level 2 (medium)", selected: true }), el("option", { value: "3", text: "Level 3 (hard)" })]);
+    form.appendChild(el("div", { style: "display:grid;gap:10px;margin-top:10px" }, [
+      el("label", { class: "label", text: "Case scenario" }), descTA,
+      el("label", { class: "label", text: "Case type" }), typeIn,
+      el("label", { class: "label", text: "Difficulty" }), diffSel
+    ]));
+    if (createErr) form.appendChild(el("p", { style: "color:var(--bad);font-size:.86rem;margin-top:8px", text: createErr }));
+    var genBtn = el("button", { class: "btn primary", style: "margin-top:12px", text: busy ? "Generating\u2026" : "Generate case with AI", disabled: !sample || busy, onclick: function () { generateCase(descTA.value.trim(), typeIn.value.trim(), Number(diffSel.value)); } });
+    var cancelBtn = el("button", { class: "btn", style: "margin-top:12px;margin-left:8px", text: "Cancel", onclick: function () { creatingCase = false; createErr = ""; render(); } });
+    form.appendChild(el("div", {}, [genBtn, cancelBtn]));
+    if (!sample) form.appendChild(el("p", { class: "move-hint", style: "margin-top:8px", text: "AI generation requires the claude.ai viewer. You can still play existing cases in practice mode." }));
+    sec.appendChild(form);
+    return sec;
+  }
+
+  function generateCase(desc, type, diff) {
+    if (!desc || !sample) return;
+    createErr = "";
+    busy = true; render();
+    var prompt = 'Generate a complete PM interview role-play case for the following scenario. Return ONLY valid JSON.\n\nSCENARIO: ' + desc + '\nTYPE: ' + (type || "Custom") + '\nDIFFICULTY: ' + diff + ' of 3\n\nReturn JSON with this exact structure:\n{\n  "id": "CUSTOM-' + Date.now() + '",\n  "title": "short case title",\n  "type": "' + (type || "Custom").replace(/"/g, '\\"') + '",\n  "difficulty": ' + diff + ',\n  "basedOn": [],\n  "persona": {"name": "first last", "role": "their job title", "company": "company name (stage, size)", "style": "2 sentences about their personality and communication style", "caresAbout": "what they care about most"},\n  "brief": "The opening line the client says. 2-3 sentences, vague like a real client.",\n  "hiddenFacts": [{"id":"f1","topic":"topic name","fact":"the actual fact","keywords":["keyword1","keyword2"]}, ... 8-12 facts covering goals, users, constraints, budget, timeline, what was tried before, success metrics],\n  "unknowns": ["thing 1 nobody knows", "thing 2"],\n  "curveballs": ["curveball 1 that changes the game", "curveball 2"],\n  "spine": {\n    "decision": "the decision the candidate must reach",\n    "conclusion": "what a conclusive ending looks like",\n    "prematureSignals": ["signal that candidate is jumping to solutions"],\n    "milestones": [{"id":"m1","name":"step name","doneWhen":"condition","nudge":"what to say if stuck"}, ... 5-7 milestones covering: understand goal, identify users, uncover constraints, structure approach, recommend, define metrics],\n    "deadEnds": [{"topic":"topic","why":"why it is a dead end","redirect":"what to say to redirect"}]\n  },\n  "strongApproach": {"questions":["good question 1","good question 2","good question 3"],"assumptions":["reasonable assumption 1","reasonable assumption 2"],"structure":"how to structure the approach","recommendation":"a defensible recommendation","metrics":["metric 1","metric 2","metric 3"]},\n  "traps": ["common trap 1", "common trap 2", "common trap 3"]\n}';
+    sample.json(prompt, { modelTier: "default", cache: false }).then(function (data) {
+      if (!data || !data.id || !data.persona || !data.hiddenFacts) throw new Error("Invalid case data returned");
+      data._custom = true;
+      prepareCase(data);
+      CASES.push(data);
+      var arr = loadCustomCases(); arr.push(data); saveCustomCases(arr);
+      creatingCase = false; createErr = "";
+      busy = false;
+      location.hash = "play-" + data.id;
+    }).catch(function (e) {
+      busy = false;
+      var code = e && e.code;
+      if (code === "not_granted") { liveBlocked = true; createErr = "Claude permission needed. Allow it from the Permissions menu."; }
+      else if (code === "rate_limited") createErr = "Claude is busy or you hit a usage limit. Wait a moment and try again.";
+      else createErr = "Generation failed: " + ((e && e.message) || code || "unknown error") + ". Try again or simplify the description.";
+      render();
+    });
+  }
+
   /* ---------- Library ---------- */
   function renderLibrary() {
     var done = {}; history().forEach(function (h) { done[h.caseId] = Math.max(done[h.caseId] || 0, h.overall || 0); });
@@ -972,6 +1048,7 @@ function normalizeClient(c, s, raw) {
       el("h1", { text: "You lead. The client only answers what you ask." }),
       el("p", { text: "Pick a case. The client opens with a vague brief, the way real clients do. Ask clarifying questions, declare assumptions, lay out a structure, and land a recommendation with metrics. Facts surface only when you ask the right question, and curveballs arrive mid-case." })
     ]));
+    app.appendChild(renderCreateCase());
     var types = ["All"]; CASES.forEach(function (c) { if (types.indexOf(c.type) < 0) types.push(c.type); });
     var f = el("div", { class: "filters", role: "group", "aria-label": "Filter cases" });
     types.forEach(function (t) { f.appendChild(el("button", { class: "pill", "aria-pressed": String(filterType === t), text: t, onclick: function () { filterType = t; render(); } })); });
@@ -979,15 +1056,20 @@ function normalizeClient(c, s, raw) {
     app.appendChild(f);
     var g = el("div", { class: "grid" });
     CASES.filter(function (c) { return (filterType === "All" || c.type === filterType) && (!filterDiff || c.difficulty === filterDiff); }).forEach(function (c) {
+      var isCustom = !!c._custom;
+      var metaKids = [el("span", { class: "tag", text: c.type }), diffDots(c.difficulty)];
+      if (isCustom) metaKids.push(el("span", { class: "tag", style: "background:var(--accent);color:var(--accent-ink)", text: "Custom" }));
+      var footKids = [
+        done[c.id] ? el("span", { class: "done-mark", text: "Best " + done[c.id].toFixed(1) + " / 4" }) : el("span", { class: "done-mark", text: "" })
+      ];
+      if (isCustom) footKids.push(el("button", { class: "btn sm danger", text: "Delete", onclick: (function(id) { return function (e) { e.preventDefault(); removeCustomCase(id); render(); }; })(c.id) }));
+      footKids.push(el("a", { class: "btn primary sm", href: "#play-" + c.id, text: "Open case" }));
       g.appendChild(el("article", { class: "card" }, [
-        el("div", { class: "meta" }, [el("span", { class: "tag", text: c.type }), diffDots(c.difficulty)]),
+        el("div", { class: "meta" }, metaKids),
         el("h3", { text: c.title }),
         el("p", { class: "persona", text: c.persona.name + " · " + c.persona.role + ", " + c.persona.company }),
         el("p", { class: "brief", text: "“" + c.brief + "”" }),
-        el("div", { class: "foot" }, [
-          done[c.id] ? el("span", { class: "done-mark", text: "Best " + done[c.id].toFixed(1) + " / 4" }) : el("span", { class: "done-mark", text: "" }),
-          el("a", { class: "btn primary sm", href: "#play-" + c.id, text: "Open case" })
-        ])
+        el("div", { class: "foot" }, footKids)
       ]));
     });
     app.appendChild(g);
@@ -1342,3 +1424,5 @@ function normalizeClient(c, s, raw) {
   render();
 })();
 </script>
+</body>
+</html>
