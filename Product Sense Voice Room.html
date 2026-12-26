@@ -140,6 +140,25 @@ main.stage { background: var(--surface); border: 1px solid var(--line); border-r
 .add-form textarea { min-height: 56px; }
 .add-form .row { display: flex; gap: 8px; }
 .sep { font: 500 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; padding: 10px 0 2px; }
+/* Sound prompt: some apps keep sound off until their own speaker button is tapped */
+#sound-slot { position: fixed; right: calc(30px + env(safe-area-inset-right)); bottom: calc(34px + env(safe-area-inset-bottom)); width: 40px; height: 40px; pointer-events: none; }
+#sound-tip { position: fixed; right: calc(88px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); z-index: 20; pointer-events: none; max-width: min(320px, calc(100vw - 110px)); padding: 12px 16px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 600; line-height: 1.35; animation: nudge 1.2s ease-in-out infinite; }
+#sound-tip::after { content: ""; position: absolute; right: -9px; top: 50%; margin-top: -9px; border: 9px solid transparent; border-right: 0; border-left-color: var(--accent); }
+#sound-slot[hidden], #sound-tip[hidden], #sound-call[hidden] { display: none; }
+#sound-call { display: flex; gap: 12px; align-items: center; margin: 12px 16px 0; padding: 12px 14px; border: 2px solid var(--accent); border-radius: 12px; }
+#sound-call svg { flex: none; }
+#own-voice { display: block; margin-top: 10px; text-align: left; white-space: normal; }
+#own-voice[hidden] { display: none; }
+/* Phones and tablets: the answer box is the talk button, right under the conversation */
+body.talk-box #answer { min-height: 120px; font-size: 17px; border: 2px dashed var(--accent); }
+body.talk-box #answer:focus { border-style: solid; }
+body.talk-box #answer::placeholder { color: var(--ink); opacity: .85; }
+body.talk-box .feed { min-height: 160px; max-height: 46vh; }
+.mic[hidden] { display: none; }
+body.app-sound { padding-bottom: 96px; }
+body.app-sound .controls { padding-right: 68px; }
+@keyframes nudge { 50% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { #sound-tip { animation: none; } }
 </style>
 </head>
 <body>
@@ -193,12 +212,12 @@ main.stage { background: var(--surface); border: 1px solid var(--line); border-r
       <div class="avatar" id="avatar" aria-hidden="true">M</div>
       <div class="who"><b>Maya · Senior PM interviewer</b><span id="case-title">Choose a prompt to begin</span></div>
       <div class="clock" id="clock">00:00<small>of ~40 min</small></div>
-      <span id="sound-slot" style="width:40px;height:40px" hidden></span>
       <button class="btn" id="stop-voice" hidden>Stop voice</button>
       <button class="btn" id="restart" hidden>Restart</button>
       <button class="btn" id="end" hidden>End and score</button>
     </div>
     <div class="phasebar" id="phasebar"></div>
+    <div id="sound-call" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15 9.5a4 4 0 0 1 0 5M18 7a8 8 0 0 1 0 10M4 3l16 18"/></svg><div><b>Sound is off.</b> Tap the crossed-out speaker button at the bottom right of the screen. Maya starts talking as soon as you do. You only need to do this once each time you open the page. <button class="btn" id="own-voice" hidden>Or use this device's own voice, no speaker button needed</button></div></div>
     <div class="feed" id="feed">
       <div class="empty" id="empty">
         <h3>Practise the live product-sense round out loud</h3>
@@ -223,6 +242,8 @@ main.stage { background: var(--surface); border: 1px solid var(--line); border-r
   </main>
 </div>
 
+<span id="sound-slot" hidden></span>
+<div id="sound-tip" role="status" hidden>Tap this speaker button to hear Maya</div>
 <script>
 const PROMPTS = [
   { n: 10, q: "Design an ATM for a 3-year-old", src: "Glassdoor + Exponent, recurring Toptal classic" },
@@ -3683,7 +3704,7 @@ function deviceVoice() {
 // Waits at most five seconds for a capability, so a slow answer never holds up the page
 function soon(name, attach, without) {
   const p = Promise.resolve(window.claude.use(name)).catch(() => null);
-  return Promise.race([p, new Promise((r) => setTimeout(r, 5000))]).then((v) => { if (v) return attach(v); without(); if (!TOUCH) p.then((x) => x && attach(x)); });
+  return Promise.race([p, new Promise((r) => setTimeout(r, 5000))]).then((v) => { if (v) return attach(v); without(); if (!TOUCH || name === "dictation") p.then((x) => x && attach(x)); });
 }
 
 // ---------- capabilities ----------
@@ -3692,7 +3713,7 @@ function soon(name, attach, without) {
   if (!c || !c.use) { setBadge("Open this page on claude.ai to talk to the interviewer", "warn"); return; }
   const ask = c.use("sample");
   await Promise.all([
-    soon("tts", attachVoice, () => { const d = TOUCH && deviceVoice(); if (d) attachVoice(d); else { $("preview").disabled = true; $("preview").textContent = "Voice not available here"; } }),
+    soon("tts", (t) => { const d = TOUCH && ownVoice() && deviceVoice(); attachVoice(d || t); }, () => { const d = TOUCH && deviceVoice(); if (d) attachVoice(d); else { $("preview").disabled = true; $("preview").textContent = "Voice not available here"; } }),
     soon("dictation", attachMic, () => { if (TOUCH) keyboardMic(); else hideMic("Recording needs the main window of the Claude desktop app, Chrome or Edge. Type your answer here."); }),
     Promise.resolve(ask).then((s) => { sample = s; }).catch(() => {})
   ]);
@@ -3700,30 +3721,48 @@ function soon(name, attach, without) {
   else setBadge("Interviewer: Sonnet 5.6 · ready", "ok");
   refreshStart();
 })();
+function ownVoice(set) { try { if (set !== undefined) localStorage.setItem("vr-own-voice", set); return localStorage.getItem("vr-own-voice") === "1"; } catch { return false; } }
+// Chosen by the viewer: read with the device's voice, which doesn't wait for the app's speaker button
+$("own-voice").onclick = () => {
+  const d = deviceVoice(); if (!d) return;
+  ownVoice("1"); tts && tts.stop().catch(() => {}); appSound = soundOff = ttsBlocked = false; pendingSpeech = null;
+  $("sound-slot").hidden = true; drawSound(); attachVoice(d); $("voice").value = "device"; try { localStorage.removeItem("vr-device-voice"); } catch {}
+  const last = S && S.turns[S.turns.length - 1];
+  if (last && last.who === "her") { if (S.turns.length === 1) S.started = Date.now(); say(last.text); } else say("Hi, I'm Maya. I'll be your interviewer today.");
+};
 function attachVoice(t) {
   tts = t; $("preview").disabled = false; $("preview").textContent = "Hear this voice";
   tts.onState(({ state, reason }) => {
+    if (tts !== t) return;
     const on = state !== "idle";
     $("avatar").classList.toggle("talking", on);
     $("stop-voice").hidden = !on;
     if (state === "idle" && (reason === "not_granted" || reason === "unavailable")) { ttsBlocked = true; }
-    if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") { speakingNow = null; if (S && !S.done && !busy && !dictating() && !$("answer").value) hint(keyMic ? "Your turn. " + KEY_HINT : dict && !dictBlocked ? "Your turn. Press Record and talk, then press Send." : "Your turn. Type your answer, then press Send."); } }
+    if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") { speakingNow = null; if (S && !S.done && !busy && !dictating() && !$("answer").value) { if (keyMic) $("composer").scrollIntoView({ block: "nearest", behavior: "smooth" }); hint(keyMic ? "Your turn. " + KEY_HINT : dict && !dictBlocked ? "Your turn. Press Record and talk, then press Send." : "Your turn. Type your answer, then press Send."); } } }
   });
   tts.setRate?.(Number($("rate").value));
   if (t.device) {
-    $("voice").innerHTML = '<option value="device">This device\'s voice</option><option value="off">Off, read on screen</option>';
+    $("voice").innerHTML = '<option value="device">This device\'s voice</option><option value="off">Off, read on screen</option>' + (ownVoice() ? '<option value="claude">Claude\'s voices (needs the speaker button)</option>' : "");
     try { if (localStorage.getItem("vr-device-voice") === "off") $("voice").value = "off"; } catch {}
-    $("voice").onchange = () => { const v = $("voice").value; try { localStorage.setItem("vr-device-voice", v); } catch {} if (v === "off") t.stop(); };
+    $("voice").onchange = () => { const v = $("voice").value; if (v === "claude") { ownVoice("0"); $("voice").value = "device"; hint("Close this page and open it again to use Claude's voices."); return; } try { localStorage.setItem("vr-device-voice", v); } catch {} if (v === "off") t.stop(); };
   }
   // Some viewers draw their own sound button and stay silent until it is turned on
   if (t.soundButton) {
+    $("own-voice").hidden = !(TOUCH && window.speechSynthesis);
     const slot = $("sound-slot"); slot.hidden = false;
-    t.soundButton(slot).then((own) => { slot.hidden = !own; soundOff = own; }).catch(() => { slot.hidden = true; });
-    t.onSound?.(({ drawn, on }) => { soundOff = drawn && !on; if (on) retrySpeech(); });
+    t.soundButton(slot).then((own) => { if (tts !== t) return; appSound = own; slot.hidden = !own; document.body.classList.toggle("app-sound", own); if (own && !soundKnown) soundOff = true; drawSound(); }).catch(() => { slot.hidden = true; });
+    t.onSound?.(({ drawn, on }) => {
+      if (tts !== t) return;
+      const turnedOn = on && soundOff; soundKnown = true; soundOff = drawn && !on; if (on) soundSeen = true; drawSound();
+      const last = S && S.turns[S.turns.length - 1];
+      if (!turnedOn || !last || last.who !== "her" || dictating() || $("answer").value.trim()) return;
+      if (S.turns.length === 1) S.started = Date.now();
+      say(last.text);
+    });
   }
 }
 function attachMic(d) {
-  dict = d; $("mic").hidden = false; hint("Think out loud. Name your assumptions as you go.");
+  dict = d; $("mic").hidden = false; keyMic = false; document.body.classList.remove("talk-box"); $("answer").placeholder = "Press Record and speak, or type your answer here."; hint("Think out loud. Name your assumptions as you go.");
   dict.onPartial(({ text }) => { if (recording) { $("answer").value = (dictBase + " " + text).trim(); } });
   dict.onFinal(({ text }) => { dictBase = (dictBase + " " + text).trim(); $("answer").value = dictBase; });
   dict.onState(({ state, reason }) => {
@@ -3738,20 +3777,29 @@ function attachMic(d) {
     }
   });
 }
-let keyMic = false, soundOff = false;
-const KEY_HINT = "Tap the microphone key on your keyboard and talk. Tap Send when you're done.";
+let keyMic = false, soundOff = false, appSound = false, soundKnown = false, soundSeen = false;
+function drawSound() { const need = appSound && soundOff && !soundSeen; $("sound-tip").hidden = !need; $("sound-call").hidden = !need; }
+const KEY_HINT = "Tap the box, then the microphone key on your keyboard, and talk. Tap Send when you're done.";
+const KEY_HELP = "No keyboard? Tap the box again. No microphone key? Turn on Enable Dictation in your device's Settings, under General, then Keyboard.";
+let helpTimer = 0;
 function keyboardMic() {
-  keyMic = true; $("mic-label").textContent = "Speak";
-  $("answer").placeholder = "Tap Speak, then the microphone key on your keyboard. Or type your answer.";
+  keyMic = true; $("mic").hidden = true; document.body.classList.add("talk-box");
+  $("answer").placeholder = "Tap here to answer.\nThen tap the microphone key on your keyboard and talk.";
   const how = document.querySelector("#empty ol"); if (how) how.innerHTML = KEY_STEPS;
-  $("answer").addEventListener("focus", () => { pendingSpeech = null; tts && tts.stop().catch(() => {}); });
+  $("answer").addEventListener("focus", () => {
+    if (!keyMic) return;
+    pendingSpeech = null; tts && tts.stop().catch(() => {});
+    hint("Now tap the microphone key on your keyboard and talk. Tap Send when you're done.");
+    clearTimeout(helpTimer); helpTimer = setTimeout(() => { if (keyMic && !$("answer").value.trim() && document.activeElement === $("answer")) hint(KEY_HELP); }, 7000);
+  });
+  $("answer").addEventListener("input", () => { if (keyMic) { clearTimeout(helpTimer); hint("Got it. Tap Send when you're done."); } });
 }
-const KEY_STEPS = "<li>Tap <b>Speak</b>. Your keyboard opens.</li><li>Tap the <b>microphone key</b> on the keyboard and talk.</li><li>Check the words, then tap <b>Send</b>. She replies out loud.</li>";
+const KEY_STEPS = "<li>Listen to Maya, then tap the <b>answer box</b>. Your keyboard opens.</li><li>Tap the <b>microphone key</b> on the keyboard and talk.</li><li>Check the words, then tap <b>Send</b>. She replies out loud.</li>";
 let dictBase = "";
 function setBadge(t, kind) { const b = $("model-badge"); b.textContent = t; b.className = "badge" + (kind ? " " + kind : ""); }
 function hint(t) { $("hint").textContent = t; }
 function hideMic(t) { $("mic").hidden = true; hint(t); }
-function drawMic() { $("mic").classList.toggle("on", recording); $("mic-label").textContent = keyMic ? "Speak" : recording ? "Stop" : "Record"; $("answer").classList.toggle("live", recording); }
+function drawMic() { $("mic").classList.toggle("on", recording); $("mic-label").textContent = recording ? "Stop" : "Record"; $("answer").classList.toggle("live", recording); }
 
 // ---------- prompt rail ----------
 function renderPrompts() {
@@ -3844,6 +3892,7 @@ function dictating() { return recording || !!(dict && dict.active && dict.active
 function say(text) {
   if (!tts || ttsBlocked || !text || $("voice").value === "off") return Promise.resolve();
   pendingSpeech = null; speakingNow = text;
+  if (soundOff) { soundSeen = false; drawSound(); }
   return tts.speak(String(text).slice(0, 1990), { voice: $("voice").value, rate: Number($("rate").value), language: "en" })
     .catch((e) => {
       const c = e && e.code;
@@ -3851,7 +3900,7 @@ function say(text) {
       else if (c === "busy" || c === "no_gesture" || c === "rate_limited") {
         pendingSpeech = text;
         hint(c === "busy" ? "Maya will speak as soon as you stop recording." : "Click anywhere or press ▶ Play to hear Maya.");
-      } else if (c === "stopped" && soundOff) { pendingSpeech = text; hint("Turn on the sound button to hear Maya."); }
+      } else if (c === "stopped" && soundOff) { pendingSpeech = text; hint("Sound is off. Tap the crossed-out speaker button to hear Maya."); }
       else if (c !== "stopped") hint("Voice problem (" + (c || "error") + "). Press ▶ Play on her message.");
     });
 }
@@ -4074,7 +4123,6 @@ $("answer").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.met
 $("clear").onclick = () => { $("answer").value = ""; dictBase = ""; };
 
 $("mic").onclick = () => {
-  if (keyMic) { $("answer").focus(); hint(KEY_HINT); return; }
   if (!dict || dictBlocked || busy) return;
   if (recording) { resumeRec = false; dict.stop().catch(() => {}); hint("Check the transcript, fix anything misheard, then Send."); return; }
   startRecording();
