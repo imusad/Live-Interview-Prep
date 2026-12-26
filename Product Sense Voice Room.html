@@ -1,0 +1,604 @@
+<title>Product Sense Voice Room</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Source+Sans+3:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: prompt rail on the left, interview stage on the right; stacks on phones */
+:root {
+  --bg: #f6f4f1; --surface: #ffffff; --sunk: #efece7; --ink: #1f1d1a; --muted: #6d675f; --line: #e2ddd5;
+  --accent: #7b3fe4; --accent-ink: #ffffff; --accent-soft: #efe7fd;
+  --her: #fbf7ff; --her-line: #e4d7fb; --you: #eef6f2; --you-line: #cfe6da;
+  --rec: #d9363e; --rec-soft: #fde8e9; --ok: #1f8a5b; --warn: #a85d00; --warn-soft: #fff3e0;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #16151a; --surface: #1f1e24; --sunk: #2a2830; --ink: #ece9f2; --muted: #a29dab; --line: #34313b;
+  --accent: #a77bff; --accent-ink: #160b2b; --accent-soft: #2c2340;
+  --her: #231f2d; --her-line: #3c3350; --you: #1b2722; --you-line: #2d4539;
+  --rec: #ff6b72; --rec-soft: #3a1f22; --ok: #5fd39b; --warn: #ffb44d; --warn-soft: #3a2a12; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #16151a; --surface: #1f1e24; --sunk: #2a2830; --ink: #ece9f2; --muted: #a29dab; --line: #34313b;
+  --accent: #a77bff; --accent-ink: #160b2b; --accent-soft: #2c2340;
+  --her: #231f2d; --her-line: #3c3350; --you: #1b2722; --you-line: #2d4539;
+  --rec: #ff6b72; --rec-soft: #3a1f22; --ok: #5fd39b; --warn: #ffb44d; --warn-soft: #3a2a12; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px 32px; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
+header.top { max-width: 1180px; margin: 0 auto 16px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font: 700 26px/1.1 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.sub { color: var(--muted); font-size: 14px; }
+.badge { font: 500 12px var(--mono); padding: 3px 8px; border-radius: 999px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.badge.ok { background: var(--accent-soft); color: var(--accent); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+
+aside.rail { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; align-self: start; min-width: 0; }
+.rail h2 { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; }
+.prompts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 62vh; overflow-y: auto; }
+@media (max-width: 860px) { .prompts { max-height: 260px; } }
+.prompts button { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--ink); padding: 8px 10px; border-radius: 9px; display: grid; grid-template-columns: 26px 1fr; gap: 6px; font-size: 14px; line-height: 1.35; }
+.prompts button:hover { background: var(--sunk); }
+.prompts button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.prompts .n { font: 500 12px var(--mono); color: var(--muted); padding-top: 2px; }
+.prompts .src { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.rail .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.settings { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; font-size: 14px; }
+.settings label { display: grid; gap: 4px; color: var(--muted); }
+.settings select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 14px; }
+.btn:hover { background: var(--sunk); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+main.stage { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; min-width: 0; min-height: 70vh; }
+.stagehead { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.avatar { width: 46px; height: 46px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 700 18px var(--display); position: relative; flex-shrink: 0; }
+.avatar.talking::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent); animation: pulse 1.1s ease-out infinite; }
+@keyframes pulse { from { opacity: .9; transform: scale(.95); } to { opacity: 0; transform: scale(1.18); } }
+@media (prefers-reduced-motion: reduce) { .avatar.talking::after, .recdot { animation: none !important; } }
+.who { min-width: 0; flex: 1; }
+.who b { font: 600 16px var(--display); display: block; }
+.who span { font-size: 13px; color: var(--muted); }
+.clock { font: 500 20px var(--mono); font-variant-numeric: tabular-nums; }
+.clock small { display: block; font-size: 11px; color: var(--muted); text-align: right; }
+.phasebar { display: flex; gap: 4px; padding: 10px 16px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.phase { font: 500 11px var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--sunk); color: var(--muted); white-space: nowrap; }
+.phase.done { background: var(--you); color: var(--ok); }
+.phase.now { background: var(--accent); color: var(--accent-ink); }
+
+.feed { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 82%; padding: 10px 14px; border-radius: 14px; border: 1px solid; font-size: 15.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.her { background: var(--her); border-color: var(--her-line); align-self: flex-start; border-top-left-radius: 4px; }
+.msg.you { background: var(--you); border-color: var(--you-line); align-self: flex-end; border-top-right-radius: 4px; }
+.msg .meta { display: flex; gap: 10px; align-items: center; margin-top: 6px; font: 500 11px var(--mono); color: var(--muted); }
+.msg .meta button { border: none; background: none; color: var(--accent); padding: 0; font: inherit; }
+.msg.sys { align-self: center; background: var(--sunk); border-color: var(--line); color: var(--muted); font-size: 13px; max-width: 92%; text-align: center; }
+.note { font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 6px 10px; margin-top: 6px; white-space: normal; }
+.typing { align-self: flex-start; color: var(--muted); font-size: 14px; font-style: italic; }
+
+.empty { margin: auto; text-align: center; max-width: 520px; padding: 24px 8px; color: var(--muted); }
+.empty h3 { font: 700 22px/1.2 var(--display); color: var(--ink); margin: 0 0 8px; text-wrap: balance; }
+.empty ol { text-align: left; display: inline-block; margin: 12px 0 0; padding-left: 20px; }
+
+.composer { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 10px; }
+.composer textarea { width: 100%; min-height: 84px; resize: vertical; font: 15.5px/1.45 var(--body); padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.composer textarea.live { border-color: var(--rec); background: var(--rec-soft); }
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mic { display: inline-flex; align-items: center; gap: 8px; border: 2px solid var(--rec); color: var(--rec); background: var(--surface); padding: 9px 16px; border-radius: 999px; font-weight: 600; font-size: 15px; }
+.mic.on { background: var(--rec); color: #fff; }
+.mic.resume { box-shadow: 0 0 0 4px var(--rec-soft); animation: blink 1.2s infinite; }
+.recdot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.mic.on .recdot { animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+.hint { font-size: 13px; color: var(--muted); flex: 1; min-width: 160px; }
+.spacer { flex: 1; }
+
+.score { padding: 16px; display: grid; gap: 14px; }
+.score h3 { font: 700 22px var(--display); margin: 0; }
+.verdict { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.big { font: 700 40px/1 var(--display); color: var(--accent); }
+.dims { display: grid; gap: 8px; }
+.dim { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.dim b { font-weight: 600; }
+.pips { display: flex; gap: 3px; align-self: center; }
+.pip { width: 18px; height: 6px; border-radius: 3px; background: var(--sunk); }
+.pip.on { background: var(--accent); }
+.dim p { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--muted); }
+.dim p i { color: var(--ink); font-style: normal; }
+.box { background: var(--sunk); border-radius: 10px; padding: 12px 14px; font-size: 15px; }
+.box h4 { margin: 0 0 6px; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.box ul, .box ol { margin: 0; padding-left: 20px; }
+.hist { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px; }
+.hist div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; color: var(--muted); }
+.hist b { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+
+<header class="top">
+  <div>
+    <h1>Product Sense Voice Room</h1>
+    <div class="sub">A spoken mock of the Toptal live case. She asks, you answer out loud, and you send it when you're ready.</div>
+  </div>
+  <span class="badge" id="model-badge">Interviewer: Sonnet 5.5 · not connected yet</span>
+</header>
+
+<div class="wrap">
+  <aside class="rail">
+    <h2>Pick a prompt</h2>
+    <ul class="prompts" id="prompts"></ul>
+    <div class="row">
+      <button class="btn" id="random">Surprise me</button>
+    </div>
+    <div class="settings">
+      <label for="voice">Interviewer voice
+        <select id="voice">
+          <option value="airy">Airy</option>
+          <option value="glassy">Glassy</option>
+          <option value="buttery">Buttery</option>
+          <option value="rounded">Rounded</option>
+        </select>
+      </label>
+      <div class="row" style="margin-top:0"><button class="btn" id="preview">Hear this voice</button></div>
+      <label for="rate">Speaking pace
+        <select id="rate">
+          <option value="0.9">Slower</option>
+          <option value="1" selected>Normal</option>
+          <option value="1.1">A bit faster</option>
+        </select>
+      </label>
+      <label for="pressure">Interviewer style
+        <select id="pressure">
+          <option value="standard" selected>Realistic (Toptal-style)</option>
+          <option value="tough">Tough: more pushback</option>
+          <option value="gentle">Gentle: more hints</option>
+        </select>
+      </label>
+    </div>
+    <div class="hist" id="hist" hidden></div>
+  </aside>
+
+  <main class="stage" aria-live="polite">
+    <div class="stagehead">
+      <div class="avatar" id="avatar" aria-hidden="true">M</div>
+      <div class="who"><b>Maya · Senior PM interviewer</b><span id="case-title">Choose a prompt to begin</span></div>
+      <div class="clock" id="clock">00:00<small>of ~40 min</small></div>
+      <button class="btn" id="stop-voice" hidden>Stop voice</button>
+      <button class="btn" id="restart" hidden>Restart</button>
+      <button class="btn" id="end" hidden>End and score</button>
+    </div>
+    <div class="phasebar" id="phasebar"></div>
+    <div class="feed" id="feed">
+      <div class="empty" id="empty">
+        <h3>Practise the live product-sense round out loud</h3>
+        <div>Pick one of the 15 prompts from your prep guide. Maya opens the case in her voice, answers your clarifying questions, pushes back on your assumptions, throws a curveball and keeps the case moving to a recommendation.</div>
+        <ol>
+          <li>Press <b>Record</b> and talk as you would on Zoom.</li>
+          <li>Press <b>Stop</b>, check the transcript, fix anything misheard.</li>
+          <li>Press <b>Send</b>. She replies out loud.</li>
+        </ol>
+        <div style="margin-top:14px"><button class="btn primary" id="start-empty" disabled>Start interview</button></div>
+      </div>
+    </div>
+    <div class="composer" id="composer" hidden>
+      <textarea id="answer" placeholder="Press Record and speak, or type your answer here." aria-label="Your answer"></textarea>
+      <div class="controls">
+        <button class="mic" id="mic"><span class="recdot"></span><span id="mic-label">Record</span></button>
+        <span class="hint" id="hint">Think out loud. Name your assumptions as you go.</span>
+        <button class="btn" id="clear">Clear</button>
+        <button class="btn primary" id="send">Send</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const PROMPTS = [
+  { n: 10, q: "Design an ATM for a 3-year-old", src: "Glassdoor + Exponent, recurring Toptal classic" },
+  { n: 11, q: "Design Uber for 1 to 5 year old kids", src: "Glassdoor" },
+  { n: 12, q: "How would you design a car for a 5-year-old?", src: "Glassdoor, the 'design for kids' pattern" },
+  { n: 13, q: "Design a social networking site for entrepreneurs", src: "Toptal's own blog, official example" },
+  { n: 14, q: "Design a children's bookcase", src: "Toptal's own blog, official example" },
+  { n: 15, q: "Build an application to help people find roommates at university", src: "Glassdoor" },
+  { n: 16, q: "Design and launch a hypothetical hardware product", src: "Glassdoor, given to a software PM" },
+  { n: 17, q: "Walk me through your entire design process live for a product I give you", src: "InterviewQuery + Glassdoor" },
+  { n: 18, q: "What is your favourite product and why? How would you improve it?", src: "Glassdoor, several accounts" },
+  { n: 19, q: "Pick your favourite consumer product. 5 minutes to think, 5 minutes to pitch improvements", src: "Glassdoor, exact format" },
+  { n: 20, q: "Name a product you consider great. How would you make it 10x better?", src: "Prepfully" },
+  { n: 21, q: "Think of a product you love. What would you do with no engineering or financial limits?", src: "Prepfully" },
+  { n: 22, q: "Pick an app or service and describe its core product metrics", src: "Glassdoor" },
+  { n: 23, q: "Role-play: I'm a client with a product problem. Lead the conversation", src: "Glassdoor, 'Round 3 is an in-interview role play'" },
+  { n: 24, q: "Product-led growth (PLG) case study", src: "Glassdoor, Dublin, Dec 2025" }
+];
+const PHASES = [
+  ["clarify", "Clarify"], ["users", "Users"], ["pains", "Pain points"], ["prioritise", "Prioritise"],
+  ["solutions", "Solutions"], ["pick", "Pick + MVP"], ["metrics", "Metrics"], ["risks", "Risks"], ["wrap", "Wrap-up"]
+];
+const RUBRIC = [
+  "Relevant clarifying questions: asks questions whose answers change the approach (goal, users, constraints, success), not generic or irrelevant ones",
+  "Informed assumptions: states assumptions out loud, each with a reason grounded in what was learned, and revises them when challenged or contradicted",
+  "Approach: a clear, tailored structure for this case that is laid out up front and actually followed, leading to one decision",
+  "Methodology: names and correctly applies how they would work (segmentation, prioritisation such as RICE or impact vs effort, MVP scoping, validation and research steps) rather than only listing ideas",
+  "Results: defines the expected outcome and how it would be measured (success metric, guardrail, targets or timeframe) and what would change the decision",
+  "Documentation and examples: backs the approach with relevant examples from their own work, or the artifacts they would produce (PRD, user journey, metric tree, roadmap), described concretely"
+];
+const MODEL = "claude-sonnet-5-5";
+const TARGET_MIN = 40, MAX_TURNS = 30;
+
+const $ = (id) => document.getElementById(id);
+let sample = null, tts = null, dict = null;
+let picked = null, S = null, busy = false, recording = false, clockTimer = null;
+let ttsBlocked = false, dictBlocked = false, SID = 0;
+
+// ---------- capabilities ----------
+(async () => {
+  const c = window.claude;
+  if (!c || !c.use) { setBadge("Open this page on claude.ai to talk to the interviewer", "warn"); return; }
+  [sample, tts, dict] = await Promise.all([c.use("sample"), c.use("tts"), c.use("dictation")]);
+  if (!sample) setBadge("Live interviewer not available in this view", "warn");
+  else setBadge("Interviewer: Sonnet 5.5 · ready", "ok");
+  if (tts) {
+    tts.onState(({ state, reason }) => {
+      const on = state !== "idle";
+      $("avatar").classList.toggle("talking", on);
+      $("stop-voice").hidden = !on;
+      if (state === "idle" && (reason === "not_granted" || reason === "unavailable")) { ttsBlocked = true; }
+      if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") speakingNow = null; }
+    });
+    tts.setRate?.(Number($("rate").value));
+  } else { $("preview").disabled = true; $("preview").textContent = "Voice not available here"; }
+  if (dict) {
+    dict.onPartial(({ text }) => { if (recording) { $("answer").value = (dictBase + " " + text).trim(); } });
+    dict.onFinal(({ text }) => { dictBase = (dictBase + " " + text).trim(); $("answer").value = dictBase; });
+    dict.onState(({ state, reason }) => {
+      recording = state === "listening" || state === "starting";
+      drawMic();
+      if (state === "idle") setTimeout(retrySpeech, 400);
+      if (state === "idle" && reason && !["stopped"].includes(reason)) {
+        if (reason === "not_granted" || reason === "unavailable") { dictBlocked = true; hideMic("Recording is off for this page. Type your answer instead."); }
+        else if (reason === "hidden") onHidden("dict");
+        else if (reason === "viewer_stopped") {}
+        else hint("Recording stopped (" + reason + "). Press Record to continue.");
+      }
+    });
+  } else hideMic("Recording needs Chrome, Edge or the Claude desktop app. Type your answer here.");
+  refreshStart();
+})();
+let dictBase = "";
+function setBadge(t, kind) { const b = $("model-badge"); b.textContent = t; b.className = "badge" + (kind ? " " + kind : ""); }
+function hint(t) { $("hint").textContent = t; }
+function hideMic(t) { $("mic").hidden = true; hint(t); }
+function drawMic() { $("mic").classList.toggle("on", recording); $("mic-label").textContent = recording ? "Stop" : "Record"; $("answer").classList.toggle("live", recording); }
+
+// ---------- prompt rail ----------
+function renderPrompts() {
+  const ul = $("prompts"); ul.innerHTML = "";
+  PROMPTS.forEach((p) => {
+    const li = document.createElement("li"); const b = document.createElement("button");
+    b.setAttribute("aria-pressed", picked === p ? "true" : "false");
+    b.innerHTML = `<span class="n">${p.n}</span><span></span>`;
+    const t = b.lastChild; t.textContent = p.q; const s = document.createElement("span"); s.className = "src"; s.textContent = p.src; t.appendChild(s);
+    b.onclick = () => { if (S && !S.done) { hint("Press Restart or End first to switch prompts."); return; } picked = p; renderPrompts(); $("case-title").textContent = p.q; refreshStart(); };
+    li.appendChild(b); ul.appendChild(li);
+  });
+}
+function refreshStart() { const b = $("start-empty"); if (b) b.disabled = !picked || !sample; if (b && !sample && picked) b.textContent = "Live interviewer needed (open on claude.ai)"; else if (b) b.textContent = "Start interview"; }
+$("random").onclick = () => { if (S && !S.done) return; picked = PROMPTS[Math.floor(Math.random() * PROMPTS.length)]; renderPrompts(); $("case-title").textContent = picked.q; refreshStart(); };
+$("rate").onchange = () => tts && tts.setRate?.(Number($("rate").value));
+$("preview").onclick = () => say("Hi, I'm Maya. I'll be your interviewer today. Take your time, and think out loud.", true);
+$("stop-voice").onclick = () => tts && tts.stop().catch(() => {});
+
+// ---------- speaking ----------
+let pendingSpeech = null, speakingNow = null, resumeRec = false;
+function onHidden(kind) {
+  if (kind === "tts" && speakingNow) { pendingSpeech = speakingNow; }
+  if (kind === "dict") { dictBase = $("answer").value.trim(); resumeRec = true; hint("Recording paused while you were away. Your words are saved. Click anywhere or press any key to keep recording."); $("mic").classList.add("resume"); }
+}
+function startRecording() {
+  if (!dict || dictBlocked || busy || $("composer").hidden) return false;
+  resumeRec = false; $("mic").classList.remove("resume");
+  dictBase = $("answer").value.trim();
+  const p = dict.start({ language: "en" }); // must stay the first call inside the click or key press
+  tts && tts.stop().catch(() => {}); pendingSpeech = null;
+  hint("Listening… press Stop when you're done.");
+  p.catch((e) => {
+    if (e.code === "not_granted") { dictBlocked = true; hideMic("Microphone access was declined. Type your answer instead."); }
+    else if (e.code === "unavailable") { dictBlocked = true; hideMic("Recording isn't available here. Type your answer instead."); }
+    else if (e.code === "dismissed") hint("Press Record again when you're ready.");
+    else if (e.code !== "stopped") hint("Couldn't start recording (" + e.code + "). Try again.");
+  });
+  return true;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(() => { if (!resumeRec) retrySpeech(); }, 350); });
+function dictating() { return recording || !!(dict && dict.active && dict.active()); }
+function say(text) {
+  if (!tts || ttsBlocked || !text) return Promise.resolve();
+  pendingSpeech = null; speakingNow = text;
+  return tts.speak(String(text).slice(0, 1990), { voice: $("voice").value, rate: Number($("rate").value), language: "en" })
+    .catch((e) => {
+      const c = e && e.code;
+      if (c === "not_granted" || c === "unavailable") { ttsBlocked = true; hint("Voice is off for this page. Read her replies on screen."); }
+      else if (c === "busy" || c === "no_gesture" || c === "rate_limited") {
+        pendingSpeech = text;
+        hint(c === "busy" ? "Maya will speak as soon as you stop recording." : "Click anywhere or press ▶ Play to hear Maya.");
+      } else if (c !== "stopped") hint("Voice problem (" + (c || "error") + "). Press ▶ Play on her message.");
+    });
+}
+function retrySpeech() { if (pendingSpeech && !dictating() && !busyTyping) { const t = pendingSpeech; say(t); } }
+let busyTyping = false;
+document.addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest("#mic")) return;
+  if (resumeRec && !(e.target.closest && e.target.closest("button, select, input, a"))) { if (startRecording()) return; }
+  retrySpeech();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (resumeRec && !["Escape", "Tab", "Meta", "Control", "Alt", "Shift"].includes(e.key) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (startRecording()) return; }
+  retrySpeech();
+}, true);
+
+// ---------- session ----------
+function newSession(p) {
+  return { prompt: p.q, n: p.n, started: Date.now(), turns: [], phase: "clarify", covered: [], brief: null, done: false, curveballs: 0, style: $("pressure").value };
+}
+function mins() { return S ? (Date.now() - S.started) / 60000 : 0; }
+function tick() { if (!S) return; const s = Math.floor((Date.now() - S.started) / 1000); $("clock").firstChild.nodeValue = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
+
+function renderPhases() {
+  const bar = $("phasebar"); bar.innerHTML = "";
+  if (!S) return;
+  PHASES.forEach(([k, label]) => { const d = document.createElement("span"); d.className = "phase" + (S.phase === k ? " now" : S.covered.includes(k) ? " done" : ""); d.textContent = label; bar.appendChild(d); });
+}
+function addMsg(who, text, extra) {
+  $("empty")?.remove();
+  const d = document.createElement("div"); d.className = "msg " + who; d.textContent = text;
+  if (who === "her") {
+    const m = document.createElement("div"); m.className = "meta";
+    const play = document.createElement("button"); play.textContent = "▶ Play"; play.onclick = () => say(text, true);
+    m.append("Maya", play); if (tts && !ttsBlocked) d.appendChild(m); else { m.lastChild.remove(); d.appendChild(m); }
+  }
+  if (extra) { const n = document.createElement("div"); n.className = "note"; n.textContent = extra; d.appendChild(n); }
+  $("feed").appendChild(d); $("feed").scrollTop = $("feed").scrollHeight;
+  return d;
+}
+function sys(text) { const d = addMsg("sys", text); return d; }
+function typing(on) {
+  let t = $("typing");
+  if (on && !t) { t = document.createElement("div"); t.id = "typing"; t.className = "typing"; t.textContent = "Maya is thinking…"; $("feed").appendChild(t); $("feed").scrollTop = $("feed").scrollHeight; }
+  if (!on && t) t.remove();
+}
+
+function transcript() { return S.turns.map((t) => (t.who === "her" ? "INTERVIEWER: " : "CANDIDATE: ") + t.text).join("\n\n"); }
+
+function styleLine() {
+  return S.style === "tough" ? "Be demanding: challenge weak assumptions every time, interrupt rambling, and ask 'why' often."
+    : S.style === "gentle" ? "Be supportive: when the candidate is stuck for two turns, give a small hint about the next logical step."
+    : "Behave like a real Toptal senior PM screener: friendly but professional, neutral, no praise inflation, firm when needed.";
+}
+
+function directorNote() {
+  const m = mins(), u = S.turns.filter((t) => t.who === "you").length;
+  if (u >= MAX_TURNS || m >= 50) return "TIME IS UP. Thank the candidate, tell them that's all the time we have for this case, and set done=true.";
+  if (m >= TARGET_MIN - 4 || u >= MAX_TURNS - 5) return "Time is nearly up. If they have not given a final recommendation with metrics, ask for it now in one sentence. If they have, ask your closing question.";
+  if ((m >= 22 || u >= 12) && !["solutions", "pick", "metrics", "risks", "wrap"].includes(S.phase)) return "They are spending too long before solutions. Politely push them to move on: 'Given time, let's move to solutions.'";
+  if (S.curveballs === 0 && (["solutions", "pick"].includes(S.phase) || u >= 10)) return "Now introduce ONE curveball from your hidden brief (a new constraint or a challenge to their chosen direction) and set curveball=true.";
+  return "";
+}
+
+const RULES = `You are Maya, a senior product manager running a live product-sense interview for a freelance PM talent network. You speak out loud through text-to-speech, so write the way a person talks: short, natural sentences, no lists, no markdown, no emojis, no stage directions. Usually 1 to 4 sentences, at most about 80 words.
+
+How you run the case:
+- You hold a hidden brief (goal, constraints, facts). Reveal a fact only when the candidate asks something that clearly targets it. Vague questions get vague answers or "What specifically would you like to know?". If they ask something your brief doesn't cover, invent a plausible answer consistent with the brief, or say it's unknown and ask what they would assume.
+- Let the candidate lead. Do not hand out the framework, the solution or the next step, unless they are stuck and the style allows a hint.
+- If they jump to solutions before understanding the goal and users, stop them politely and ask what they'd want to understand first.
+- If their question or tangent leads nowhere useful (deep technical implementation, irrelevant detail, a different product), say so briefly and steer back to what matters for this case. Do not follow them down it.
+- If they state an assumption without a reason, ask why. If it is reasonable, accept it and move on.
+- When they give a structure, react briefly and let them drive it.
+- You are assessing: relevant clarifying questions, informed assumptions, and detailed insight into approach, methodology and results, backed by documentation or examples. So during the case, probe these naturally: if they name an idea without saying how they'd get there, ask about their method; if they never say how they'd measure the outcome, ask; and once, after they propose an approach, ask for a real example from their own work or what document they'd produce (a PRD, a user journey, a metric tree).
+- Keep the case moving towards a logical end: goal and users, pain points ranked, a few solutions, one choice with an MVP, success metrics with a guardrail, risks, then a wrap-up.
+- When the candidate has given a recommendation, metrics and a risk, ask one closing question (for example "What would you do first on Monday?" or "What would make you change your mind?"). After they answer it, thank them briefly and set done=true.
+- Never score or coach during the interview. Stay in character.`;
+
+async function ask(prompt, effort) {
+  const opts = { model: MODEL, modelTier: "default", effort: effort || "medium", cache: false };
+  const r = await sample(prompt, opts);
+  setBadge(r.modelApplied ? "Interviewer: " + prettyModel(r.modelApplied) : "Interviewer: Claude (fallback model)", r.modelApplied ? "ok" : "warn");
+  const v = parseJSON(r.text);
+  if (!v) throw { code: "invalid_json", message: "unparseable", text: r.text };
+  return v;
+}
+function prettyModel(id) { return id.replace(/^claude-/, "").replace(/-(\d)-(\d)$/, " $1.$2").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); }
+function parseJSON(t) {
+  t = String(t || "").trim();
+  try { return JSON.parse(t); } catch {}
+  const f = t.match(/```(?:json)?\s*([\s\S]*?)```/); if (f) { try { return JSON.parse(f[1]); } catch {} }
+  const a = t.indexOf("{"), b = t.lastIndexOf("}"); if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+  return null;
+}
+
+function resetRun() {
+  SID++; pendingSpeech = null; speakingNow = null; resumeRec = false; $("mic").classList.remove("resume"); busy = false; typing(false);
+  if (tts) tts.stop().catch(() => {});
+  if (dict && (recording || (dict.active && dict.active()))) dict.stop().catch(() => {});
+  recording = false; drawMic();
+  $("answer").value = ""; dictBase = ""; $("send").disabled = false; $("mic").disabled = false;
+  clearInterval(clockTimer); $("clock").firstChild.nodeValue = "00:00";
+  hint("Think out loud. Name your assumptions as you go.");
+}
+async function start() {
+  if (!picked || !sample) return;
+  resetRun(); const my = SID;
+  S = newSession(picked); busy = true; $("restart").hidden = false;
+  $("feed").innerHTML = ""; $("composer").hidden = true; $("end").hidden = true; renderPhases();
+  clearInterval(clockTimer); clockTimer = setInterval(tick, 1000); tick();
+  typing(true);
+  const prompt = `${RULES}
+
+STYLE: ${styleLine()}
+
+The interview prompt is: "${S.prompt}"
+
+First, privately build a hidden brief for this case. If the prompt asks the candidate to pick a product themselves (favourite product, a product they love, an app of their choice), the brief covers what you will probe for once they name it, plus generic constraints. Make it concrete and realistic: who is asking and why (the goal behind the prompt), 6 to 9 facts the candidate can uncover by asking good questions (users, context, constraints, budget or timeline, what was tried before, success definition), 2 curveballs to use later, and 3 to 5 bullets describing what a strong answer would include.
+
+Then write your opening, spoken out loud: greet the candidate warmly in one short sentence, say you'll spend this part on a product case, and state the prompt the way an interviewer would, without extra hints. End by inviting them to start.
+
+Return only JSON:
+{"brief":{"goal":"...","facts":["..."],"curveballs":["...","..."],"strong":["..."]},"say":"your opening","phase":"clarify"}`;
+  try {
+    const v = await ask(prompt, "medium");
+    if (my !== SID) return;
+    S.brief = v.brief || null; const line = String(v.say || "").trim() || `Let's get started. ${S.prompt}. Where would you like to begin?`;
+    typing(false); S.turns.push({ who: "her", text: line }); addMsg("her", line);
+    $("composer").hidden = false; $("end").hidden = false; say(line);
+  } catch (e) { if (my !== SID) return; typing(false); handleErr(e, true); }
+  busy = false; saveDraft();
+}
+$("start-empty").onclick = start;
+
+async function send() {
+  if (!S || S.done || busy) return;
+  if (!$("answer").value.trim() && !recording) return;
+  busy = true; $("send").disabled = true; $("mic").disabled = true; const my = SID; resumeRec = false; $("mic").classList.remove("resume");
+  if (recording && dict) await dict.stop().catch(() => {});
+  if (my !== SID) return;
+  const finalText = $("answer").value.trim();
+  if (!finalText) { busy = false; $("send").disabled = false; $("mic").disabled = false; return; }
+  S.turns.push({ who: "you", text: finalText }); addMsg("you", finalText);
+  $("answer").value = ""; dictBase = "";
+  typing(true);
+  const dn = directorNote();
+  const prompt = `${RULES}
+
+STYLE: ${styleLine()}
+
+INTERVIEW PROMPT: "${S.prompt}"
+HIDDEN BRIEF (yours only, never read it out): ${JSON.stringify(S.brief || {})}
+TIME: ${mins().toFixed(1)} of about ${TARGET_MIN} minutes used. Candidate turns so far: ${S.turns.filter((t) => t.who === "you").length}.
+CURRENT PHASE (your earlier estimate): ${S.phase}. Phases covered so far: ${S.covered.join(", ") || "none"}. Curveballs used: ${S.curveballs}.
+${dn ? "DIRECTOR INSTRUCTION (follow it in this reply): " + dn : ""}
+
+TRANSCRIPT SO FAR:
+${transcript()}
+
+Reply to the candidate's last message as Maya. Decide first whether it moves the case forward; if it doesn't, steer back.
+
+Return only JSON:
+{"say":"what you say out loud","relevance":"on-track|tangent|premature|stuck","phase":"clarify|users|pains|prioritise|solutions|pick|metrics|risks|wrap","covered":["phases the candidate has now properly covered"],"curveball":false,"done":false}`;
+  try {
+    const v = await ask(prompt, "medium");
+    if (my !== SID || S.done) return;
+    typing(false);
+    const line = String(v.say || "").trim() || "Go on.";
+    if (PHASES.some(([k]) => k === v.phase)) S.phase = v.phase;
+    if (Array.isArray(v.covered)) v.covered.forEach((k) => { if (PHASES.some(([p]) => p === k) && !S.covered.includes(k)) S.covered.push(k); });
+    if (v.curveball) S.curveballs++;
+    S.turns.push({ who: "her", text: line });
+    addMsg("her", line);
+    renderPhases();
+    say(line);
+    const u = S.turns.filter((t) => t.who === "you").length;
+    if (v.done === true || u >= MAX_TURNS || mins() >= 52) { S.done = true; setTimeout(() => finish("The case has concluded."), 400); }
+  } catch (e) { if (my !== SID) return; typing(false); S.turns.pop(); $("answer").value = finalText; $("feed").lastChild?.remove(); handleErr(e); }
+  busy = false; $("send").disabled = false; $("mic").disabled = false; saveDraft();
+}
+$("send").onclick = send;
+$("answer").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+$("clear").onclick = () => { $("answer").value = ""; dictBase = ""; };
+
+$("mic").onclick = () => {
+  if (!dict || dictBlocked || busy) return;
+  if (recording) { resumeRec = false; dict.stop().catch(() => {}); hint("Check the transcript, fix anything misheard, then Send."); return; }
+  startRecording();
+};
+
+function handleErr(e, opening) {
+  const code = e && e.code;
+  if (code === "not_granted") { sys("The interviewer needs permission to use Claude on your account. Allow it from this page's Permissions menu, then press Start again."); setBadge("Interviewer: permission needed", "warn"); }
+  else if (code === "rate_limited") sys("Claude is busy or you've hit a usage limit. Your answer is still in the box. Wait a moment and press Send again.");
+  else sys("Maya didn't answer that time (" + (code || "error") + "). Your answer is still in the box; press Send to try again.");
+  if (opening) { S = null; $("composer").hidden = true; $("end").hidden = true; clearInterval(clockTimer); }
+}
+
+$("restart").onclick = () => { if (!picked) return; start(); };
+$("end").onclick = () => { if (!S) return; if (S.turns.filter((t) => t.who === "you").length < 2) { sys("Answer a few questions first so there's something to score."); return; } S.done = true; finish("You ended the case."); };
+
+// ---------- scoring ----------
+async function finish(reason) {
+  SID++; const my = SID; busy = false; typing(false); pendingSpeech = null;
+  if (recording && dict) dict.stop().catch(() => {});
+  clearInterval(clockTimer);
+  $("composer").hidden = true; $("end").hidden = true;
+  sys(reason + " Scoring your answer…");
+  const prompt = `You are a senior PM interview coach scoring a practice product-sense interview for a freelance PM talent network (Toptal-style). The candidate spoke their answers; the transcript comes from speech recognition, so ignore small transcription errors and filler words.
+
+INTERVIEW PROMPT: "${S.prompt}"
+INTERVIEWER'S HIDDEN BRIEF: ${JSON.stringify(S.brief || {})}
+DURATION: ${mins().toFixed(1)} minutes.
+
+TRANSCRIPT:
+${transcript()}
+
+The interviewer's stated criteria are exactly these: ask relevant clarifying questions, make informed assumptions, and provide detailed insights into approach, methodology and results, supported by relevant documentation or examples. Score ONLY these six dimensions, in this order, using the short name before the colon as "dimension":
+${RUBRIC.map((r, i) => (i + 1) + ". " + r).join("\n")}
+
+Score each 1 to 4 (1 weak, 2 below bar, 3 solid, 4 strong), quoting short evidence from the candidate's own words. If a dimension never showed up in the transcript, score it 1 and say so. "overall" is the average of the six.
+Be honest and specific; this person wants to pass. Then give the 3 most important fixes, and a short outline of what a strong answer to this prompt would have covered.
+
+Return only JSON:
+{"overall":3.1,"verdict":"one sentence: likely pass / borderline / likely fail and why","scores":[{"dimension":"...","score":3,"evidence":"...","tip":"..."}],"topFixes":["...","...","..."],"strongerAnswer":["...","..."],"spokenSummary":"2 to 3 sentences of spoken feedback, warm and direct"}`;
+  try {
+    const v = await ask(prompt, "high");
+    if (my !== SID) return;
+    renderScore(v); saveHistory(v.overall);
+  } catch (e) { if (my !== SID) return; sys("Scoring failed (" + (e && e.code || "error") + ")."); const b = document.createElement("button"); b.className = "btn primary"; b.textContent = "Try scoring again"; b.onclick = () => { b.remove(); finish("Retrying."); }; $("feed").appendChild(b); }
+}
+function renderScore(v) {
+  const box = document.createElement("div"); box.className = "score";
+  const h = document.createElement("h3"); h.textContent = "Your scorecard"; box.appendChild(h);
+  const vd = document.createElement("div"); vd.className = "verdict";
+  const big = document.createElement("div"); big.className = "big"; big.textContent = (Number(v.overall) || 0).toFixed(1) + " / 4";
+  const vt = document.createElement("div"); vt.textContent = v.verdict || ""; vt.style.flex = "1"; vt.style.minWidth = "200px";
+  vd.append(big, vt); box.appendChild(vd);
+  if (v.spokenSummary && tts && !ttsBlocked) { const hb = document.createElement("button"); hb.className = "btn"; hb.textContent = "▶ Hear Maya's feedback"; hb.onclick = () => say(v.spokenSummary, true); box.appendChild(hb); }
+  const dims = document.createElement("div"); dims.className = "dims";
+  const note = document.createElement("div"); note.className = "sub"; note.textContent = "Marked on Toptal's stated criteria: clarifying questions, assumptions, approach, methodology, results, and documentation or examples."; box.appendChild(note);
+  (v.scores || []).forEach((s) => {
+    const d = document.createElement("div"); d.className = "dim";
+    const b = document.createElement("b"); b.textContent = s.dimension;
+    const pips = document.createElement("div"); pips.className = "pips"; pips.setAttribute("aria-label", s.score + " of 4");
+    for (let i = 1; i <= 4; i++) { const p = document.createElement("span"); p.className = "pip" + (i <= s.score ? " on" : ""); pips.appendChild(p); }
+    const p = document.createElement("p"); const ev = document.createElement("i"); ev.textContent = s.evidence ? "“" + s.evidence + "” " : "";
+    p.append(ev, document.createTextNode(s.tip || ""));
+    d.append(b, pips, p); dims.appendChild(d);
+  });
+  box.appendChild(dims);
+  const list = (title, arr, ordered) => { if (!arr || !arr.length) return; const bx = document.createElement("div"); bx.className = "box"; const h4 = document.createElement("h4"); h4.textContent = title; const l = document.createElement(ordered ? "ol" : "ul"); arr.forEach((x) => { const li = document.createElement("li"); li.textContent = x; l.appendChild(li); }); bx.append(h4, l); box.appendChild(bx); };
+  list("Fix these first", v.topFixes, true);
+  list("What a strong answer covered", v.strongerAnswer);
+  if (S.brief) list("The hidden brief Maya was holding", [S.brief.goal, ...(S.brief.facts || [])].filter(Boolean));
+  const again = document.createElement("div"); again.className = "controls";
+  const b1 = document.createElement("button"); b1.className = "btn primary"; b1.textContent = "Try this prompt again"; b1.onclick = () => start();
+  const b2 = document.createElement("button"); b2.className = "btn"; b2.textContent = "Pick another prompt"; b2.onclick = () => { resetRun(); S = null; $("restart").hidden = true; $("feed").innerHTML = ""; $("phasebar").innerHTML = ""; $("feed").appendChild(emptyNode()); renderPrompts(); };
+  again.append(b1, b2); box.appendChild(again);
+  $("feed").appendChild(box); box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function emptyNode() { const d = document.createElement("div"); d.className = "empty"; d.id = "empty"; d.innerHTML = '<h3>Pick a prompt on the left</h3><div>Then start a new interview.</div><div style="margin-top:14px"><button class="btn primary" id="start-empty">Start interview</button></div>'; d.querySelector("button").onclick = start; setTimeout(refreshStart); return d; }
+
+// ---------- history (this browser only) ----------
+function saveHistory(score) {
+  try { const h = JSON.parse(localStorage.getItem("vr-hist") || "[]"); h.unshift({ q: S.prompt, s: Number(score) || 0, d: new Date().toISOString().slice(0, 10) }); localStorage.setItem("vr-hist", JSON.stringify(h.slice(0, 12))); } catch {}
+  drawHistory();
+}
+function drawHistory() {
+  let h = []; try { h = JSON.parse(localStorage.getItem("vr-hist") || "[]"); } catch {}
+  const el = $("hist"); if (!h.length) { el.hidden = true; return; }
+  el.hidden = false; el.innerHTML = "<h2 style='font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 6px'>Your recent runs</h2>";
+  h.forEach((r) => { const d = document.createElement("div"); const b = document.createElement("b"); b.textContent = r.q; const s = document.createElement("span"); s.textContent = r.s.toFixed(1) + " · " + r.d; d.append(b, s); el.appendChild(d); });
+}
+function saveDraft() {}
+
+renderPrompts(); drawHistory(); renderPhases();
+</script>
