@@ -193,6 +193,7 @@ main.stage { background: var(--surface); border: 1px solid var(--line); border-r
       <div class="avatar" id="avatar" aria-hidden="true">M</div>
       <div class="who"><b>Maya · Senior PM interviewer</b><span id="case-title">Choose a prompt to begin</span></div>
       <div class="clock" id="clock">00:00<small>of ~40 min</small></div>
+      <span id="sound-slot" style="width:40px;height:40px" hidden></span>
       <button class="btn" id="stop-voice" hidden>Stop voice</button>
       <button class="btn" id="restart" hidden>Restart</button>
       <button class="btn" id="end" hidden>End and score</button>
@@ -3633,45 +3634,124 @@ let sample = null, tts = null, dict = null;
 let picked = null, S = null, busy = false, recording = false, clockTimer = null;
 let ttsBlocked = false, dictBlocked = false, SID = 0;
 
+// ---------- phones and tablets ----------
+// The Claude mobile apps offer pages no Claude voice and no recording, so there the device's
+// own voice reads the lines, and answers are dictated with the keyboard's microphone key.
+const TOUCH = navigator.maxTouchPoints > 0 && /iPhone|iPad|Macintosh|Android/.test(navigator.userAgent);
+function deviceVoice() {
+  const synth = window.speechSynthesis; if (!synth || !window.SpeechSynthesisUtterance) return null;
+  const handlers = []; let seq = 0, live = false, primed = false, keep = null, fail = null, rateNow = 1, cutAt = 0;
+  const emit = (state, reason) => handlers.forEach((h) => h({ state, reason }));
+  const best = () => {
+    const good = ["Ava", "Zoe", "Samantha", "Allison", "Serena", "Susan", "Karen", "Moira", "Tessa", "Google UK English Female", "Google US English"];
+    const score = (v) => { const i = good.findIndex((n) => v.name.includes(n)); return (i < 0 ? 0 : 40 - i) + (/premium|enhanced/i.test(v.name + v.voiceURI) ? 50 : 0) + (/^en[-_](US|GB)/i.test(v.lang) ? 5 : 0); };
+    return synth.getVoices().filter((v) => /^en/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0];
+  };
+  const parts = (t) => { const out = []; let cur = ""; (t.match(/[^.!?]+[.!?]*\s*/g) || [t]).forEach((s) => { if (cur && (cur + s).length > 200) { out.push(cur); cur = s; } else cur += s; }); if (cur.trim()) out.push(cur); return out; };
+  const end = (reason, code) => { if (!live) return; live = false; seq++; const f = fail; fail = null; synth.cancel(); cutAt = Date.now(); emit("idle", reason); if (f) f({ code: code || "stopped", reason }); };
+  synth.cancel(); best();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") end("hidden"); });
+  return {
+    device: true,
+    // Phones only let a page speak after a tap has made it speak once: call this inside the tap
+    prime() { if (primed || live) return; primed = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); },
+    speak(text, o) {
+      end("replaced"); live = true; primed = true; const my = ++seq, list = parts(String(text)), v = best(); let i = 0;
+      emit("starting");
+      return new Promise((resolve, reject) => {
+        fail = reject;
+        const next = () => {
+          if (my !== seq) return;
+          if (i >= list.length) { live = false; fail = null; emit("idle", "completed"); resolve({ playedMs: 0 }); return; }
+          const u = keep = new SpeechSynthesisUtterance(list[i++]); if (v) u.voice = v; u.lang = (v && v.lang) || "en-US"; u.rate = (o && o.rate) || rateNow;
+          const quiet = setTimeout(() => { if (my === seq) end("upstream_error", "no_gesture"); }, 6000);
+          u.onstart = () => { clearTimeout(quiet); if (my === seq) emit("speaking"); };
+          u.onend = () => { clearTimeout(quiet); next(); };
+          u.onerror = (e) => { clearTimeout(quiet); if (my === seq) end("upstream_error", e.error === "not-allowed" ? "no_gesture" : "upstream_error"); };
+          if (synth.paused) synth.resume();
+          synth.speak(u);
+        };
+        // Safari drops a line spoken in the same instant as a cancel, so leave a short gap after one
+        if (Date.now() - cutAt < 100) setTimeout(next, 100); else next();
+      });
+    },
+    stop() { end("stopped"); return Promise.resolve(); },
+    setRate(r) { rateNow = Number(r) || 1; return Promise.resolve(); },
+    onState(h) { handlers.push(h); return () => {}; }
+  };
+}
+// Waits at most five seconds for a capability, so a slow answer never holds up the page
+function soon(name, attach, without) {
+  const p = Promise.resolve(window.claude.use(name)).catch(() => null);
+  return Promise.race([p, new Promise((r) => setTimeout(r, 5000))]).then((v) => { if (v) return attach(v); without(); if (!TOUCH) p.then((x) => x && attach(x)); });
+}
+
 // ---------- capabilities ----------
 (async () => {
   const c = window.claude;
   if (!c || !c.use) { setBadge("Open this page on claude.ai to talk to the interviewer", "warn"); return; }
-  [sample, tts, dict] = await Promise.all([c.use("sample"), c.use("tts"), c.use("dictation")]);
+  const ask = c.use("sample");
+  await Promise.all([
+    soon("tts", attachVoice, () => { const d = TOUCH && deviceVoice(); if (d) attachVoice(d); else { $("preview").disabled = true; $("preview").textContent = "Voice not available here"; } }),
+    soon("dictation", attachMic, () => { if (TOUCH) keyboardMic(); else hideMic("Recording needs the main window of the Claude desktop app, Chrome or Edge. Type your answer here."); }),
+    Promise.resolve(ask).then((s) => { sample = s; }).catch(() => {})
+  ]);
   if (!sample) setBadge("Live interviewer not available in this view", "warn");
   else setBadge("Interviewer: Sonnet 5.6 · ready", "ok");
-  if (tts) {
-    tts.onState(({ state, reason }) => {
-      const on = state !== "idle";
-      $("avatar").classList.toggle("talking", on);
-      $("stop-voice").hidden = !on;
-      if (state === "idle" && (reason === "not_granted" || reason === "unavailable")) { ttsBlocked = true; }
-      if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") speakingNow = null; }
-    });
-    tts.setRate?.(Number($("rate").value));
-  } else { $("preview").disabled = true; $("preview").textContent = "Voice not available here"; }
-  if (dict) {
-    dict.onPartial(({ text }) => { if (recording) { $("answer").value = (dictBase + " " + text).trim(); } });
-    dict.onFinal(({ text }) => { dictBase = (dictBase + " " + text).trim(); $("answer").value = dictBase; });
-    dict.onState(({ state, reason }) => {
-      recording = state === "listening" || state === "starting";
-      drawMic();
-      if (state === "idle") setTimeout(retrySpeech, 400);
-      if (state === "idle" && reason && !["stopped"].includes(reason)) {
-        if (reason === "not_granted" || reason === "unavailable") { dictBlocked = true; hideMic("Recording is off for this page. Type your answer instead."); }
-        else if (reason === "hidden") onHidden("dict");
-        else if (reason === "viewer_stopped") {}
-        else hint("Recording stopped (" + reason + "). Press Record to continue.");
-      }
-    });
-  } else hideMic("Recording needs Chrome, Edge or the Claude desktop app. Type your answer here.");
   refreshStart();
 })();
+function attachVoice(t) {
+  tts = t; $("preview").disabled = false; $("preview").textContent = "Hear this voice";
+  tts.onState(({ state, reason }) => {
+    const on = state !== "idle";
+    $("avatar").classList.toggle("talking", on);
+    $("stop-voice").hidden = !on;
+    if (state === "idle" && (reason === "not_granted" || reason === "unavailable")) { ttsBlocked = true; }
+    if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") { speakingNow = null; if (S && !S.done && !busy && !dictating() && !$("answer").value) hint(keyMic ? "Your turn. " + KEY_HINT : dict && !dictBlocked ? "Your turn. Press Record and talk, then press Send." : "Your turn. Type your answer, then press Send."); } }
+  });
+  tts.setRate?.(Number($("rate").value));
+  if (t.device) {
+    $("voice").innerHTML = '<option value="device">This device\'s voice</option><option value="off">Off, read on screen</option>';
+    try { if (localStorage.getItem("vr-device-voice") === "off") $("voice").value = "off"; } catch {}
+    $("voice").onchange = () => { const v = $("voice").value; try { localStorage.setItem("vr-device-voice", v); } catch {} if (v === "off") t.stop(); };
+  }
+  // Some viewers draw their own sound button and stay silent until it is turned on
+  if (t.soundButton) {
+    const slot = $("sound-slot"); slot.hidden = false;
+    t.soundButton(slot).then((own) => { slot.hidden = !own; soundOff = own; }).catch(() => { slot.hidden = true; });
+    t.onSound?.(({ drawn, on }) => { soundOff = drawn && !on; if (on) retrySpeech(); });
+  }
+}
+function attachMic(d) {
+  dict = d; $("mic").hidden = false; hint("Think out loud. Name your assumptions as you go.");
+  dict.onPartial(({ text }) => { if (recording) { $("answer").value = (dictBase + " " + text).trim(); } });
+  dict.onFinal(({ text }) => { dictBase = (dictBase + " " + text).trim(); $("answer").value = dictBase; });
+  dict.onState(({ state, reason }) => {
+    recording = state === "listening" || state === "starting";
+    drawMic();
+    if (state === "idle") setTimeout(retrySpeech, 400);
+    if (state === "idle" && reason && !["stopped"].includes(reason)) {
+      if (reason === "not_granted" || reason === "unavailable") { dictBlocked = true; hideMic("Recording is off for this page. Type your answer instead."); }
+      else if (reason === "hidden") onHidden("dict");
+      else if (reason === "viewer_stopped") {}
+      else hint("Recording stopped (" + reason + "). Press Record to continue.");
+    }
+  });
+}
+let keyMic = false, soundOff = false;
+const KEY_HINT = "Tap the microphone key on your keyboard and talk. Tap Send when you're done.";
+function keyboardMic() {
+  keyMic = true; $("mic-label").textContent = "Speak";
+  $("answer").placeholder = "Tap Speak, then the microphone key on your keyboard. Or type your answer.";
+  const how = document.querySelector("#empty ol"); if (how) how.innerHTML = KEY_STEPS;
+  $("answer").addEventListener("focus", () => { pendingSpeech = null; tts && tts.stop().catch(() => {}); });
+}
+const KEY_STEPS = "<li>Tap <b>Speak</b>. Your keyboard opens.</li><li>Tap the <b>microphone key</b> on the keyboard and talk.</li><li>Check the words, then tap <b>Send</b>. She replies out loud.</li>";
 let dictBase = "";
 function setBadge(t, kind) { const b = $("model-badge"); b.textContent = t; b.className = "badge" + (kind ? " " + kind : ""); }
 function hint(t) { $("hint").textContent = t; }
 function hideMic(t) { $("mic").hidden = true; hint(t); }
-function drawMic() { $("mic").classList.toggle("on", recording); $("mic-label").textContent = recording ? "Stop" : "Record"; $("answer").classList.toggle("live", recording); }
+function drawMic() { $("mic").classList.toggle("on", recording); $("mic-label").textContent = keyMic ? "Speak" : recording ? "Stop" : "Record"; $("answer").classList.toggle("live", recording); }
 
 // ---------- prompt rail ----------
 function renderPrompts() {
@@ -3687,7 +3767,7 @@ function renderPrompts() {
       if (p.flow) { const fl = document.createElement("span"); fl.className = "src"; fl.textContent = (FLOW_TYPES.find(f => f.id === p.flow) || {}).label || p.flow; t.appendChild(fl); }
       if (p.src) { const s = document.createElement("span"); s.className = "src"; s.textContent = p.src; t.appendChild(s); }
       const del = document.createElement("button"); del.className = "del-btn"; del.textContent = "\u00d7"; del.title = "Remove"; del.onclick = (e) => { e.stopPropagation(); removeCustom(p._cid); }; b.appendChild(del);
-      b.onclick = () => { if (S && !S.done) { hint("Press Restart or End first to switch prompts."); return; } picked = p; renderPrompts(); $("case-title").textContent = p.q; refreshStart(); };
+      b.onclick = () => { if (S && !S.done) { hint("Press Restart or End first to switch prompts."); return; } picked = p; renderPrompts(); $("case-title").textContent = p.q; refreshStart(); toStage(); };
       li.appendChild(b); ul.appendChild(li);
     });
   }
@@ -3698,7 +3778,7 @@ function renderPrompts() {
     b.setAttribute("aria-pressed", picked === p ? "true" : "false");
     b.innerHTML = `<span class="n">${p.n}</span><span></span>`;
     const t = b.lastChild; t.textContent = p.q; const s = document.createElement("span"); s.className = "src"; s.textContent = p.src; t.appendChild(s);
-    b.onclick = () => { if (S && !S.done) { hint("Press Restart or End first to switch prompts."); return; } picked = p; renderPrompts(); $("case-title").textContent = p.q; refreshStart(); };
+    b.onclick = () => { if (S && !S.done) { hint("Press Restart or End first to switch prompts."); return; } picked = p; renderPrompts(); $("case-title").textContent = p.q; refreshStart(); toStage(); };
     li.appendChild(b); ul.appendChild(li);
   });
 }
@@ -3762,7 +3842,7 @@ function startRecording() {
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(() => { if (!resumeRec) retrySpeech(); }, 350); });
 function dictating() { return recording || !!(dict && dict.active && dict.active()); }
 function say(text) {
-  if (!tts || ttsBlocked || !text) return Promise.resolve();
+  if (!tts || ttsBlocked || !text || $("voice").value === "off") return Promise.resolve();
   pendingSpeech = null; speakingNow = text;
   return tts.speak(String(text).slice(0, 1990), { voice: $("voice").value, rate: Number($("rate").value), language: "en" })
     .catch((e) => {
@@ -3771,7 +3851,8 @@ function say(text) {
       else if (c === "busy" || c === "no_gesture" || c === "rate_limited") {
         pendingSpeech = text;
         hint(c === "busy" ? "Maya will speak as soon as you stop recording." : "Click anywhere or press ▶ Play to hear Maya.");
-      } else if (c !== "stopped") hint("Voice problem (" + (c || "error") + "). Press ▶ Play on her message.");
+      } else if (c === "stopped" && soundOff) { pendingSpeech = text; hint("Turn on the sound button to hear Maya."); }
+      else if (c !== "stopped") hint("Voice problem (" + (c || "error") + "). Press ▶ Play on her message.");
     });
 }
 function retrySpeech() { if (pendingSpeech && !dictating() && !busyTyping) { const t = pendingSpeech; say(t); } }
@@ -3800,6 +3881,8 @@ function newSession(p) {
 function mins() { return S ? (Date.now() - S.started) / 60000 : 0; }
 function tick() { if (!S) return; const s = Math.floor((Date.now() - S.started) / 1000); $("clock").firstChild.nodeValue = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
 
+// On narrow screens the interview sits below the prompt list, so bring it into view
+function toStage() { const s = document.querySelector(".stage"), l = $("prompts"); if (s.getBoundingClientRect().top >= l.getBoundingClientRect().bottom) s.scrollIntoView({ block: "start" }); }
 function renderPhases() {
   const bar = $("phasebar"); bar.innerHTML = "";
   if (!S) return;
@@ -3875,7 +3958,7 @@ function parseJSON(t) {
 
 function resetRun() {
   SID++; pendingSpeech = null; speakingNow = null; resumeRec = false; $("mic").classList.remove("resume"); busy = false; typing(false);
-  if (tts) tts.stop().catch(() => {});
+  if (tts && (tts.device || !tts.active || tts.active())) tts.stop().catch(() => {});
   if (dict && (recording || (dict.active && dict.active()))) dict.stop().catch(() => {});
   recording = false; drawMic();
   $("answer").value = ""; dictBase = ""; $("send").disabled = false; $("mic").disabled = false;
@@ -3884,9 +3967,10 @@ function resetRun() {
 }
 async function start() {
   if (!picked || !sample) return;
+  if (!picked.ai) tts?.prime?.(); // her first line comes later there; AI cases speak inside this tap
   resetRun(); const my = SID;
   S = newSession(picked); busy = true; $("restart").hidden = false;
-  $("feed").innerHTML = ""; $("composer").hidden = true; $("end").hidden = true; renderPhases();
+  $("feed").innerHTML = ""; $("composer").hidden = true; $("end").hidden = true; renderPhases(); toStage();
   clearInterval(clockTimer); clockTimer = setInterval(tick, 1000); tick();
   if (picked.ai) {
     S.ai = aiState(dealCase(S.n), S.n); const { c, e } = aiCase(S.n, S.ai.entry), o = AI_CASES[S.n].openings;
@@ -3925,6 +4009,7 @@ async function send() {
   if (!S || S.done || busy) return;
   if (!$("answer").value.trim() && !recording) return;
   busy = true; $("send").disabled = true; $("mic").disabled = true; const my = SID; resumeRec = false; $("mic").classList.remove("resume");
+  if (keyMic) { tts?.prime?.(); $("answer").blur(); await new Promise((r) => setTimeout(r, 400)); } // let the keyboard hand over its last words
   if (recording && dict) await dict.stop().catch(() => {});
   if (my !== SID) return;
   const finalText = $("answer").value.trim();
@@ -3989,6 +4074,7 @@ $("answer").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.met
 $("clear").onclick = () => { $("answer").value = ""; dictBase = ""; };
 
 $("mic").onclick = () => {
+  if (keyMic) { $("answer").focus(); hint(KEY_HINT); return; }
   if (!dict || dictBlocked || busy) return;
   if (recording) { resumeRec = false; dict.stop().catch(() => {}); hint("Check the transcript, fix anything misheard, then Send."); return; }
   startRecording();
