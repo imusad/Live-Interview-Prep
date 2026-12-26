@@ -901,7 +901,7 @@ function normalizeClient(c, s, raw) {
   const TOUCH = navigator.maxTouchPoints > 0 && /iPhone|iPad|Macintosh|Android/.test(navigator.userAgent);
   function deviceVoice() {
     const synth = window.speechSynthesis; if (!synth || !window.SpeechSynthesisUtterance) return null;
-    const handlers = []; let seq = 0, live = false, primed = false, keep = null, fail = null, rateNow = 1, cutAt = 0;
+    const handlers = []; let seq = 0, live = false, primed = false, keep = null, fail = null, rateNow = 1, cutAt = 0, primeAt = 0;
     const emit = (state, reason) => handlers.forEach((h) => h({ state, reason }));
     const best = () => {
       const good = ["Ava", "Zoe", "Samantha", "Allison", "Serena", "Susan", "Karen", "Moira", "Tessa", "Google UK English Female", "Google US English"];
@@ -915,9 +915,9 @@ function normalizeClient(c, s, raw) {
     return {
       device: true,
       // Phones only let a page speak after a tap has made it speak once: call this inside the tap
-      prime() { if (primed || live) return; primed = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); },
+      prime() { if (primed || live) return; primed = true; primeAt = Date.now(); const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); },
       speak(text, o) {
-        end("replaced"); live = true; primed = true; const my = ++seq, list = parts(String(text)), v = best(); let i = 0;
+        end("replaced"); if (synth.paused || ((synth.speaking || synth.pending) && Date.now() - primeAt > 1500)) { synth.cancel(); cutAt = Date.now(); } live = true; primed = true; const my = ++seq, list = parts(String(text)), v = best(); let i = 0;
         emit("starting");
         return new Promise((resolve, reject) => {
           fail = reject;
@@ -926,9 +926,9 @@ function normalizeClient(c, s, raw) {
             if (i >= list.length) { live = false; fail = null; emit("idle", "completed"); resolve({ playedMs: 0 }); return; }
             const u = keep = new SpeechSynthesisUtterance(list[i++]); if (v) u.voice = v; u.lang = (v && v.lang) || "en-US"; u.rate = (o && o.rate) || rateNow;
             const quiet = setTimeout(() => { if (my === seq) end("upstream_error", "no_gesture"); }, 6000);
-            u.onstart = () => { clearTimeout(quiet); if (my === seq) emit("speaking"); };
-            u.onend = () => { clearTimeout(quiet); next(); };
-            u.onerror = (e) => { clearTimeout(quiet); if (my === seq) end("upstream_error", e.error === "not-allowed" ? "no_gesture" : "upstream_error"); };
+            let over; u.onstart = () => { clearTimeout(quiet); if (my !== seq) return; emit("speaking"); over = setTimeout(() => { if (my === seq) end("interrupted"); }, 5000 + u.text.length * 160 / u.rate); };
+            u.onend = () => { clearTimeout(quiet); clearTimeout(over); next(); };
+            u.onerror = (e) => { clearTimeout(quiet); clearTimeout(over); if (my !== seq) return; if (e.error === "interrupted" || e.error === "canceled") end("interrupted"); else end("upstream_error", e.error === "not-allowed" ? "no_gesture" : "upstream_error"); };
             if (synth.paused) synth.resume();
             synth.speak(u);
           };
@@ -957,7 +957,7 @@ function normalizeClient(c, s, raw) {
     if (session && !session.endedAt) sayLatest(); else say("Okay. I'll speak out loud from now on.");
   });
   function useVoice(t) {
-    tts = t; t.onState(function (s) { if (tts === t) onSpeechState(s); }); if (t.setRate) t.setRate(voicePrefs.rate); refreshVoice();
+    tts = t; t.onState(function (s) { if (tts === t) onSpeechState(s); }); if (t.setRate) t.setRate(voicePrefs.rate); if (t.onPosition) t.onPosition(function (p) { if (p.ms > 0) posSeen = posNow = true; }); refreshVoice();
     if (t.soundButton) document.getElementById("own-voice").hidden = !(TOUCH && window.speechSynthesis);
     if (t.soundButton) {   // some viewers draw their own sound button and stay silent until it is on
       var slot = document.getElementById("sound-slot"); slot.hidden = false;
@@ -965,7 +965,8 @@ function normalizeClient(c, s, raw) {
       if (t.onSound) t.onSound(function (e) {
         if (tts !== t) return;
         var turnedOn = e.on && soundOff, ta = document.getElementById("composer-text"); soundKnown = true; soundOff = e.drawn && !e.on; if (e.on) soundSeen = true; drawSound();
-        if (turnedOn && session && !session.endedAt && !busy && !recording && !(ta && ta.value.trim())) sayLatest();
+        if (turnedOn && waiting && session && !recording) say(waiting);
+        else if (turnedOn && session && !session.endedAt && !busy && !recording && !(ta && ta.value.trim())) sayLatest();
       });
     }
   }
@@ -984,13 +985,17 @@ function normalizeClient(c, s, raw) {
   function lineText(t) { return [t.text, t.curveball ? "One more thing. " + t.curveball : ""].filter(Boolean).join(" "); }
   function say(text) {
     if (!tts || !text) return;
-    waiting = null; lastLine = text;
+    waiting = soundOff ? text : null; lastLine = text; // kept until the speaker button is on
     if (soundOff) { soundSeen = false; drawSound(); }
     tts.speak(String(text).slice(0, 1990), { voice: voicePrefs.voice, rate: voicePrefs.rate, language: "en" }).catch(function (e) {
       var code = e && e.code;
       if (code === "not_granted" || code === "unavailable") { tts = null; voiceNote("Voice is off for this page. Read the replies on screen."); refreshVoice(); }
       else if (code === "busy" || code === "no_gesture" || code === "rate_limited") { waiting = text; if (code !== "busy") voiceNote("Click anywhere to hear the client."); }
       else if (code === "stopped" && soundOff) { waiting = text; voiceNote("Sound is off. Tap the crossed-out speaker button to hear the client."); }
+      else if ((code === "stopped" && e.reason === "interrupted") || code === "upstream_error") {
+        if (Date.now() - playAt < 3000) { playAt = 0; setTimeout(function () { if (!speaking && !recording && session) say(text); }, 700); }
+        else voiceNote("The client was cut off. Tap ▶ Play next to the message to hear it again.");
+      }
       else if (code !== "stopped") voiceNote("The voice didn't play. Press Play next to the message to try again.");
     });
   }
@@ -999,11 +1004,37 @@ function normalizeClient(c, s, raw) {
     var mine = -1; session.turns.forEach(function (t, i) { if (t.who === "me") mine = i; });
     say(session.turns.slice(mine + 1).filter(function (t) { return t.who === "client"; }).map(lineText).join(" "));
   }
+  // Keyboard dictation can leave the app's sound dead while it still says "on". If a line makes no sound,
+  // turn the app's button off so the viewer can tap it on again, which brings the sound back.
+  var watchT = 0, posSeen = false, posNow = false, playAt = 0;
+  function watchSound(t, state) {
+    clearTimeout(watchT); if (state === "idle" || !appSound || soundOff || !t.mute) return;
+    if (state === "starting") watchT = setTimeout(function () { lostSound(t); }, 12000);
+    else if (state === "speaking" && posSeen) { posNow = false; watchT = setTimeout(function () { if (!posNow) lostSound(t); }, 4000); }
+  }
+  function closeKeys() { var ta = document.getElementById("composer-text"); if (keyMic && ta) ta.blur(); }
+  function lostSound(t) {
+    var text = lastLine; if (tts !== t || !text) return;
+    soundOff = true; soundSeen = false; Promise.resolve(t.mute()).catch(function () {}); t.stop().catch(function () {});
+    waiting = text; closeKeys(); drawSound();
+    voiceNote("Sound is off. It was cut off, so tap the crossed-out speaker button at the bottom right to hear the client.");
+  }
+  // The viewer pressed Play. Closing the keyboard first ends its dictation, which would hold the sound, and uncovers the speaker button
+  function replay(text) { closeKeys(); playAt = Date.now(); say(text); }
+  function helpSoon() {
+    clearTimeout(helpTimer); helpTimer = setTimeout(function () { var ta = document.getElementById("composer-text"); if (ta && !speaking && !ta.value.trim() && document.activeElement === ta) voiceNote("No keyboard? Tap the box again. No microphone key? Turn on Enable Dictation in your device's Settings, under General, then Keyboard."); }, 7000);
+  }
   function hush() { waiting = null; lastLine = null; if (tts && (tts.device || !tts.active || tts.active())) tts.stop().catch(function () {}); }
   function onSpeechState(s) {
     speaking = s.state !== "idle";
     if (!speaking && s.reason === "hidden") waiting = lastLine;
     var b = document.getElementById("stop-voice"); if (b) b.hidden = !speaking;
+    if (tts) watchSound(tts, s.state);
+    var ta = document.getElementById("composer-text");
+    if (keyMic && s.state === "idle" && s.reason === "completed" && ta && !ta.value.trim() && !busy) {
+      var open = document.activeElement === ta; if (open) helpSoon();
+      voiceNote(open ? "Your turn. Tap the microphone key on your keyboard and talk. Tap Send when you're done." : "Your turn. " + KEY_HINT);
+    }
   }
   function replayWaiting() { if (waiting && voicePrefs.on && !recording && session) say(waiting); }
   document.addEventListener("click", function (ev) { if (!(ev.target.closest && ev.target.closest("button, a, select, input"))) replayWaiting(); });
@@ -1241,7 +1272,7 @@ function normalizeClient(c, s, raw) {
         if (t.text) kids.push(el("div", { class: "bubble" }, [t.text, t.curveball ? el("span", { class: "curveball" }, [el("b", { text: "New information: " }), t.curveball]) : null]));
         else if (t.curveball) kids.push(el("div", { class: "bubble" }, [el("span", { class: "curveball" }, [el("b", { text: "New information: " }), t.curveball])]));
         if (showCoach && t.coach) kids.push(el("div", { class: "coach", text: "Coach: " + t.coach }));
-        feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "by" }, [c.persona.name.split(" ")[0], tts ? el("button", { class: "play-line", text: "▶ Play", "aria-label": "Play this message", onclick: function () { say(lineText(t)); } }) : null])].concat(kids)));
+        feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "by" }, [c.persona.name.split(" ")[0], tts ? el("button", { class: "play-line", text: "▶ Play", "aria-label": "Play this message", onclick: function () { replay(lineText(t)); } }) : null])].concat(kids)));
       }
     });
     if (busy) feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "typing", id: "typing", text: c.persona.name.split(" ")[0] + " is thinking…" })]));
@@ -1259,9 +1290,11 @@ function normalizeClient(c, s, raw) {
     ta.addEventListener("input", function () { store("caseroom.draft." + c.id, ta.value); if (!recording) micBase = ta.value.trim(); });
     ta.addEventListener("focus", function () {
       if (!keyMic) return;
-      hush(); voiceNote("Now tap the microphone key on your keyboard and talk. Tap Send when you're done.");
-      clearTimeout(helpTimer); helpTimer = setTimeout(function () { if (!ta.value.trim() && document.activeElement === ta) voiceNote("No keyboard? Tap the box again. No microphone key? Turn on Enable Dictation in your device's Settings, under General, then Keyboard."); }, 7000);
+      // Opening the keyboard never stops the client: they finish their line first
+      if (speaking) { voiceNote("The client is still talking. When they finish, tap the microphone key on your keyboard and talk."); return; }
+      voiceNote("Now tap the microphone key on your keyboard and talk. Tap Send when you're done."); helpSoon();
     });
+    ta.addEventListener("blur", function () { clearTimeout(helpTimer); });
     ta.addEventListener("input", function () { if (keyMic) { clearTimeout(helpTimer); voiceNote("Got it. Tap Send when you're done."); } });
     ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
     var sendBtn = el("button", { class: "btn primary", id: "send-btn", disabled: busy, text: "Send", onclick: send });

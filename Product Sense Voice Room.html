@@ -3661,7 +3661,7 @@ let ttsBlocked = false, dictBlocked = false, SID = 0;
 const TOUCH = navigator.maxTouchPoints > 0 && /iPhone|iPad|Macintosh|Android/.test(navigator.userAgent);
 function deviceVoice() {
   const synth = window.speechSynthesis; if (!synth || !window.SpeechSynthesisUtterance) return null;
-  const handlers = []; let seq = 0, live = false, primed = false, keep = null, fail = null, rateNow = 1, cutAt = 0;
+  const handlers = []; let seq = 0, live = false, primed = false, keep = null, fail = null, rateNow = 1, cutAt = 0, primeAt = 0;
   const emit = (state, reason) => handlers.forEach((h) => h({ state, reason }));
   const best = () => {
     const good = ["Ava", "Zoe", "Samantha", "Allison", "Serena", "Susan", "Karen", "Moira", "Tessa", "Google UK English Female", "Google US English"];
@@ -3675,9 +3675,9 @@ function deviceVoice() {
   return {
     device: true,
     // Phones only let a page speak after a tap has made it speak once: call this inside the tap
-    prime() { if (primed || live) return; primed = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); },
+    prime() { if (primed || live) return; primed = true; primeAt = Date.now(); const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); },
     speak(text, o) {
-      end("replaced"); live = true; primed = true; const my = ++seq, list = parts(String(text)), v = best(); let i = 0;
+      end("replaced"); if (synth.paused || ((synth.speaking || synth.pending) && Date.now() - primeAt > 1500)) { synth.cancel(); cutAt = Date.now(); } live = true; primed = true; const my = ++seq, list = parts(String(text)), v = best(); let i = 0;
       emit("starting");
       return new Promise((resolve, reject) => {
         fail = reject;
@@ -3686,9 +3686,9 @@ function deviceVoice() {
           if (i >= list.length) { live = false; fail = null; emit("idle", "completed"); resolve({ playedMs: 0 }); return; }
           const u = keep = new SpeechSynthesisUtterance(list[i++]); if (v) u.voice = v; u.lang = (v && v.lang) || "en-US"; u.rate = (o && o.rate) || rateNow;
           const quiet = setTimeout(() => { if (my === seq) end("upstream_error", "no_gesture"); }, 6000);
-          u.onstart = () => { clearTimeout(quiet); if (my === seq) emit("speaking"); };
-          u.onend = () => { clearTimeout(quiet); next(); };
-          u.onerror = (e) => { clearTimeout(quiet); if (my === seq) end("upstream_error", e.error === "not-allowed" ? "no_gesture" : "upstream_error"); };
+          let over; u.onstart = () => { clearTimeout(quiet); if (my !== seq) return; emit("speaking"); over = setTimeout(() => { if (my === seq) end("interrupted"); }, 5000 + u.text.length * 160 / u.rate); };
+          u.onend = () => { clearTimeout(quiet); clearTimeout(over); next(); };
+          u.onerror = (e) => { clearTimeout(quiet); clearTimeout(over); if (my !== seq) return; if (e.error === "interrupted" || e.error === "canceled") end("interrupted"); else end("upstream_error", e.error === "not-allowed" ? "no_gesture" : "upstream_error"); };
           if (synth.paused) synth.resume();
           synth.speak(u);
         };
@@ -3734,12 +3734,13 @@ function attachVoice(t) {
   tts = t; $("preview").disabled = false; $("preview").textContent = "Hear this voice";
   tts.onState(({ state, reason }) => {
     if (tts !== t) return;
-    const on = state !== "idle";
+    const on = state !== "idle"; if (on) watchSound(t, state); else { unwatch(); if (reason !== "hidden" && reason !== "replaced") speakingNow = null; }
     $("avatar").classList.toggle("talking", on);
     $("stop-voice").hidden = !on;
     if (state === "idle" && (reason === "not_granted" || reason === "unavailable")) { ttsBlocked = true; }
-    if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") { speakingNow = null; if (S && !S.done && !busy && !dictating() && !$("answer").value) { if (keyMic) $("composer").scrollIntoView({ block: "nearest", behavior: "smooth" }); hint(keyMic ? "Your turn. " + KEY_HINT : dict && !dictBlocked ? "Your turn. Press Record and talk, then press Send." : "Your turn. Type your answer, then press Send."); } } }
+    if (state === "idle") { if (reason === "hidden") onHidden("tts"); else if (reason === "completed") { speakingNow = null; if (S && !S.done && !busy && !dictating() && !$("answer").value) { const typing = document.activeElement === $("answer"); if (keyMic && !typing) $("composer").scrollIntoView({ block: "nearest", behavior: "smooth" }); if (keyMic && typing) helpSoon(); hint(keyMic ? "Your turn. " + (typing ? "Tap the microphone key on your keyboard and talk. Tap Send when you're done." : KEY_HINT) : dict && !dictBlocked ? "Your turn. Press Record and talk, then press Send." : "Your turn. Type your answer, then press Send."); } } }
   });
+  t.onPosition?.(({ ms }) => { if (ms > 0) posSeen = posNow = true; });
   tts.setRate?.(Number($("rate").value));
   if (t.device) {
     $("voice").innerHTML = '<option value="device">This device\'s voice</option><option value="off">Off, read on screen</option>' + (ownVoice() ? '<option value="claude">Claude\'s voices (needs the speaker button)</option>' : "");
@@ -3753,10 +3754,12 @@ function attachVoice(t) {
     t.soundButton(slot).then((own) => { if (tts !== t) return; appSound = own; slot.hidden = !own; document.body.classList.toggle("app-sound", own); if (own && !soundKnown) soundOff = true; drawSound(); }).catch(() => { slot.hidden = true; });
     t.onSound?.(({ drawn, on }) => {
       if (tts !== t) return;
-      const turnedOn = on && soundOff; soundKnown = true; soundOff = drawn && !on; if (on) soundSeen = true; drawSound();
+      const turnedOn = on && soundOff, first = !soundSeen && !pendingAfterCut; pendingAfterCut = false; soundKnown = true; soundOff = drawn && !on; if (on) soundSeen = true; drawSound();
       const last = S && S.turns[S.turns.length - 1];
-      if (!turnedOn || !last || last.who !== "her" || dictating() || $("answer").value.trim()) return;
-      if (S.turns.length === 1) S.started = Date.now();
+      if (!turnedOn || dictating()) return;
+      if (pendingSpeech && S) { const line = pendingSpeech; if (first && S.turns.length === 1 && !$("answer").value.trim()) S.started = Date.now(); say(line); return; }
+      if (!last || last.who !== "her" || $("answer").value.trim()) return;
+      if (first && S.turns.length === 1) S.started = Date.now();
       say(last.text);
     });
   }
@@ -3777,21 +3780,23 @@ function attachMic(d) {
     }
   });
 }
-let keyMic = false, soundOff = false, appSound = false, soundKnown = false, soundSeen = false;
+let pendingAfterCut = false, keyMic = false, soundOff = false, appSound = false, soundKnown = false, soundSeen = false;
 function drawSound() { const need = appSound && soundOff && !soundSeen; $("sound-tip").hidden = !need; $("sound-call").hidden = !need; }
 const KEY_HINT = "Tap the box, then the microphone key on your keyboard, and talk. Tap Send when you're done.";
 const KEY_HELP = "No keyboard? Tap the box again. No microphone key? Turn on Enable Dictation in your device's Settings, under General, then Keyboard.";
 let helpTimer = 0;
+function helpSoon() { clearTimeout(helpTimer); helpTimer = setTimeout(() => { if (keyMic && !speakingNow && !$("answer").value.trim() && document.activeElement === $("answer")) hint(KEY_HELP); }, 7000); }
 function keyboardMic() {
   keyMic = true; $("mic").hidden = true; document.body.classList.add("talk-box");
   $("answer").placeholder = "Tap here to answer.\nThen tap the microphone key on your keyboard and talk.";
   const how = document.querySelector("#empty ol"); if (how) how.innerHTML = KEY_STEPS;
   $("answer").addEventListener("focus", () => {
     if (!keyMic) return;
-    pendingSpeech = null; tts && tts.stop().catch(() => {});
-    hint("Now tap the microphone key on your keyboard and talk. Tap Send when you're done.");
-    clearTimeout(helpTimer); helpTimer = setTimeout(() => { if (keyMic && !$("answer").value.trim() && document.activeElement === $("answer")) hint(KEY_HELP); }, 7000);
+    // Opening the keyboard never stops Maya: she finishes her line first
+    if (speakingNow && !soundOff) { hint("Maya is still talking. When she finishes, tap the microphone key on your keyboard and talk."); return; }
+    hint("Now tap the microphone key on your keyboard and talk. Tap Send when you're done."); helpSoon();
   });
+  $("answer").addEventListener("blur", () => clearTimeout(helpTimer));
   $("answer").addEventListener("input", () => { if (keyMic) { clearTimeout(helpTimer); hint("Got it. Tap Send when you're done."); } });
 }
 const KEY_STEPS = "<li>Listen to Maya, then tap the <b>answer box</b>. Your keyboard opens.</li><li>Tap the <b>microphone key</b> on the keyboard and talk.</li><li>Check the words, then tap <b>Send</b>. She replies out loud.</li>";
@@ -3868,6 +3873,28 @@ $("stop-voice").onclick = () => tts && tts.stop().catch(() => {});
 
 // ---------- speaking ----------
 let pendingSpeech = null, speakingNow = null, resumeRec = false;
+// Keyboard dictation can leave the app's sound dead while it still says "on". If a line makes no sound,
+// turn the app's button off so the viewer can tap it on again, which brings the sound back.
+let watchT = 0, posSeen = false, posNow = false, playAt = 0;
+function unwatch() { clearTimeout(watchT); }
+function watchSound(t, state) {
+  unwatch(); if (!appSound || soundOff || !t.mute) return;
+  if (state === "starting") watchT = setTimeout(() => lostSound(t), 12000);
+  else if (state === "speaking" && posSeen) { posNow = false; watchT = setTimeout(() => { if (!posNow) lostSound(t); }, 4000); }
+}
+function lostSound(t) {
+  const text = speakingNow; if (tts !== t || !text) return;
+  soundOff = true; soundSeen = false; Promise.resolve(t.mute()).catch(() => {}); t.stop().catch(() => {});
+  pendingSpeech = text; pendingAfterCut = true; if (keyMic) $("answer").blur(); drawSound();
+  hint("The sound was cut off. Tap the crossed-out speaker button at the bottom right to hear Maya.");
+}
+// The viewer pressed Play. Closing the keyboard first ends its dictation, which would hold the sound, and uncovers the speaker button
+function replay(text) {
+  if (!tts || ttsBlocked) { hint("Voice is off for this page. Read her replies on screen."); return; }
+  if ($("voice").value === "off") { hint("The interviewer voice is set to Off. Choose a voice in the Interviewer voice menu, then press Play."); return; }
+  if (keyMic) $("answer").blur();
+  playAt = Date.now(); say(text);
+}
 function onHidden(kind) {
   if (kind === "tts" && speakingNow) { pendingSpeech = speakingNow; }
   if (kind === "dict") { dictBase = $("answer").value.trim(); resumeRec = true; hint("Recording paused while you were away. Your words are saved. Click anywhere or press any key to keep recording."); $("mic").classList.add("resume"); }
@@ -3891,7 +3918,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 function dictating() { return recording || !!(dict && dict.active && dict.active()); }
 function say(text) {
   if (!tts || ttsBlocked || !text || $("voice").value === "off") return Promise.resolve();
-  pendingSpeech = null; speakingNow = text;
+  pendingSpeech = soundOff ? text : null; speakingNow = text; // kept until the speaker button is on
   if (soundOff) { soundSeen = false; drawSound(); }
   return tts.speak(String(text).slice(0, 1990), { voice: $("voice").value, rate: Number($("rate").value), language: "en" })
     .catch((e) => {
@@ -3901,13 +3928,17 @@ function say(text) {
         pendingSpeech = text;
         hint(c === "busy" ? "Maya will speak as soon as you stop recording." : "Click anywhere or press ▶ Play to hear Maya.");
       } else if (c === "stopped" && soundOff) { pendingSpeech = text; hint("Sound is off. Tap the crossed-out speaker button to hear Maya."); }
+      else if ((c === "stopped" && e.reason === "interrupted") || c === "upstream_error") {
+        if (Date.now() - playAt < 3000) { playAt = 0; setTimeout(() => { if (!speakingNow && !dictating()) say(text); }, 700); }
+        else hint("Maya was cut off. Tap ▶ Play on her message to hear it again.");
+      }
       else if (c !== "stopped") hint("Voice problem (" + (c || "error") + "). Press ▶ Play on her message.");
     });
 }
 function retrySpeech() { if (pendingSpeech && !dictating() && !busyTyping) { const t = pendingSpeech; say(t); } }
 let busyTyping = false;
 document.addEventListener("click", (e) => {
-  if (e.target.closest && e.target.closest("#mic")) return;
+  if (e.target.closest && e.target.closest("#mic, .play, #send, #stop-voice")) return;
   if (resumeRec && !(e.target.closest && e.target.closest("button, select, input, a"))) { if (startRecording()) return; }
   retrySpeech();
 }, true);
@@ -3943,7 +3974,7 @@ function addMsg(who, text, extra) {
   const d = document.createElement("div"); d.className = "msg " + who; d.textContent = text;
   if (who === "her") {
     const m = document.createElement("div"); m.className = "meta";
-    const play = document.createElement("button"); play.textContent = "▶ Play"; play.onclick = () => say(text, true);
+    const play = document.createElement("button"); play.textContent = "▶ Play"; play.className = "play"; play.onclick = () => replay(text);
     m.append("Maya", play); if (tts && !ttsBlocked) d.appendChild(m); else { m.lastChild.remove(); d.appendChild(m); }
   }
   if (extra) { const n = document.createElement("div"); n.className = "note"; n.textContent = extra; d.appendChild(n); }
@@ -4201,7 +4232,7 @@ function renderScore(v) {
   const big = document.createElement("div"); big.className = "big"; big.textContent = (Number(v.overall) || 0).toFixed(1) + " / 4";
   const vt = document.createElement("div"); vt.textContent = v.verdict || ""; vt.style.flex = "1"; vt.style.minWidth = "200px";
   vd.append(big, vt); box.appendChild(vd);
-  if (v.spokenSummary && tts && !ttsBlocked) { const hb = document.createElement("button"); hb.className = "btn"; hb.textContent = "▶ Hear Maya's feedback"; hb.onclick = () => say(v.spokenSummary, true); box.appendChild(hb); }
+  if (v.spokenSummary && tts && !ttsBlocked) { const hb = document.createElement("button"); hb.className = "btn"; hb.textContent = "▶ Hear Maya's feedback"; hb.classList.add("play"); hb.onclick = () => replay(v.spokenSummary); box.appendChild(hb); }
   const dims = document.createElement("div"); dims.className = "dims";
   const note = document.createElement("div"); note.className = "sub"; note.textContent = S.ai ? "Marked on: " + aiRubric(S.n).map((r) => r.split(":")[0].toLowerCase()).join(", ") + "." : "Marked on Toptal's stated criteria: clarifying questions, assumptions, approach, methodology, results, and documentation or examples."; box.appendChild(note);
   (v.scores || []).forEach((s) => {
