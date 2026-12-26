@@ -208,7 +208,18 @@ th { font-family: var(--f-mono); font-size: .72rem; text-transform: uppercase; l
   .srow { grid-template-columns: minmax(0, 1fr) 48px; }
   .srow .ev { grid-column: 1 / -1; }
 }
-@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+/* Voice */
+.mic { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border: 2px solid var(--bad); color: var(--bad); background: var(--surface); padding: 8px 18px; border-radius: 999px; font-weight: 600; }
+.mic.on { background: var(--bad); color: var(--surface); }
+.mic:disabled { opacity: .45; cursor: not-allowed; }
+.mic i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.mic.on i { animation: blink 1s infinite; }
+textarea.live { border-color: var(--bad); }
+.voice-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: .84rem; color: var(--muted); }
+.voice-row select { font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+.play-line { border: 0; background: none; color: var(--accent); padding: 2px 6px; font-size: .78rem; font-weight: 500; }
+@keyframes blink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } .mic.on i { animation: none; } }
 </style>
 
 <header class="topbar">
@@ -820,6 +831,8 @@ function normalizeClient(c, s, raw) {
   var session = null, activeCase = null, busy = false, ctl = null, timerId = null;
   var REL_LABEL = { tangent: "Tangent", irrelevant: "Off track", premature: "Too early" };
   var move = "ask", showCoach = false, filterType = "All", filterDiff = 0;
+  var tts = null, dict = null, micChecked = false, micOpen = false, micBase = "", recording = false, sending = false, saidTurn = 0, speaking = false, waiting = null, lastLine = null, voiceMsg = "";
+  var voicePrefs = Object.assign({ on: true, voice: "buttery", rate: 1 }, store("caseroom.voice") || {});
 
   function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || "null"); localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
   function history() { return store("caseroom.history") || []; }
@@ -841,6 +854,89 @@ function normalizeClient(c, s, raw) {
 
   if (window.claude && typeof window.claude.use === "function") {
     window.claude.use("sample").then(function (s) { sample = s; if (route().view === "play" && !session) render(); }).catch(function () { sample = null; });
+    window.claude.use("tts").then(function (t) { if (t) { tts = t; t.onState(onSpeechState); refreshVoice(); } }).catch(function () {});
+    window.claude.use("dictation").then(function (d) { micChecked = true; if (d) { dict = d; d.onPartial(function (p) { heard(p.text, false); }); d.onFinal(function (p) { heard(p.text, true); }); d.onState(onMicState); } refreshVoice(); }).catch(function () { micChecked = true; refreshVoice(); });
+  } else micChecked = true;
+
+  /* ---------- Voice: the client speaks, you record ---------- */
+  function refreshVoice() { if (route().view === "play") { keepDraft(); render(); } }
+  function keepDraft() { var ta = document.getElementById("composer-text"); if (ta && activeCase && session && !session.endedAt) store("caseroom.draft." + activeCase.id, ta.value); }
+  function voiceNote(t) { voiceMsg = t; var n = document.getElementById("voice-note"); if (n) n.textContent = t; }
+  function lineText(t) { return [t.text, t.curveball ? "One more thing. " + t.curveball : ""].filter(Boolean).join(" "); }
+  function say(text) {
+    if (!tts || !text) return;
+    waiting = null; lastLine = text;
+    tts.speak(String(text).slice(0, 1990), { voice: voicePrefs.voice, rate: voicePrefs.rate, language: "en" }).catch(function (e) {
+      var code = e && e.code;
+      if (code === "not_granted" || code === "unavailable") { tts = null; voiceNote("Voice is off for this page. Read the replies on screen."); refreshVoice(); }
+      else if (code === "busy" || code === "no_gesture" || code === "rate_limited") { waiting = text; if (code !== "busy") voiceNote("Click anywhere to hear the client."); }
+      else if (code !== "stopped") voiceNote("The voice didn't play. Press Play next to the message to try again.");
+    });
+  }
+  function sayLatest() {
+    if (!voicePrefs.on || !session) return;
+    var mine = -1; session.turns.forEach(function (t, i) { if (t.who === "me") mine = i; });
+    say(session.turns.slice(mine + 1).filter(function (t) { return t.who === "client"; }).map(lineText).join(" "));
+  }
+  function hush() { waiting = null; lastLine = null; if (tts) tts.stop().catch(function () {}); }
+  function onSpeechState(s) {
+    speaking = s.state !== "idle";
+    if (!speaking && s.reason === "hidden") waiting = lastLine;
+    var b = document.getElementById("stop-voice"); if (b) b.hidden = !speaking;
+  }
+  function replayWaiting() { if (waiting && voicePrefs.on && !recording && session) say(waiting); }
+  document.addEventListener("click", function (ev) { if (!(ev.target.closest && ev.target.closest("button, a, select, input"))) replayWaiting(); });
+
+  function heard(text, settled) {
+    if (!micOpen) return;
+    var ta = document.getElementById("composer-text"); if (!ta) return;
+    ta.value = (micBase + " " + text).trim();
+    if (settled) micBase = ta.value;
+    ta.scrollTop = ta.scrollHeight;
+    store("caseroom.draft." + activeCase.id, ta.value);
+  }
+  function drawMic() {
+    var b = document.getElementById("mic"), ta = document.getElementById("composer-text");
+    if (b) { b.classList.toggle("on", recording); b.lastChild.textContent = recording ? "Stop recording" : "Record"; }
+    if (ta) ta.classList.toggle("live", recording);
+  }
+  function onMicState(s) {
+    recording = s.state === "listening" || s.state === "starting";
+    drawMic();
+    if (recording) return;
+    if (s.reason === "not_granted" || s.reason === "unavailable") loseMic();
+    else if (s.reason === "hidden") voiceNote("Recording paused while you were away. Your words are saved. Press Record to carry on.");
+    else if (s.reason && s.reason !== "stopped" && s.reason !== "viewer_stopped") voiceNote("Recording stopped. Press Record to carry on.");
+    setTimeout(replayWaiting, 400);
+  }
+  function loseMic() { dict = null; recording = false; micOpen = false; refreshVoice(); }
+  function toggleMic() {
+    if (!dict || busy) return;
+    if (recording) { dict.stop().catch(function () {}); voiceNote("Check the words, fix anything misheard, then press Send."); return; }
+    micBase = document.getElementById("composer-text").value.trim(); micOpen = true;
+    var started = dict.start({ language: "en" });   // must stay the first call in the click
+    hush();
+    voiceNote("Listening… press Stop recording when you're done, or Send straight away.");
+    started.catch(function (e) {
+      var code = e && e.code;
+      if (code === "not_granted" || code === "unavailable") loseMic();
+      else if (code === "dismissed") voiceNote("Press Record again when you're ready.");
+      else if (code !== "stopped") voiceNote("Recording didn't start. Press Record to try again.");
+    });
+  }
+  function micOff() { micOpen = false; waiting = null; if (recording && dict) dict.stop().catch(function () {}); recording = false; }
+  function savePrefs() { store("caseroom.voice", voicePrefs); }
+  function voiceRow() {
+    if (!tts) return null;
+    var pick = function (id, label, opts, val, set) {
+      var s = el("select", { id: id, "aria-label": label, onchange: function (e) { set(e.target.value); savePrefs(); } }, opts.map(function (o) { return el("option", { value: o[0], text: o[1] }); }));
+      s.value = String(val); return s;
+    };
+    return el("div", { class: "voice-row" }, [
+      el("label", { class: "toggle", for: "voice-on" }, [el("input", { type: "checkbox", id: "voice-on", checked: voicePrefs.on, onchange: function (e) { voicePrefs.on = e.target.checked; savePrefs(); if (!voicePrefs.on) hush(); } }), "Client speaks aloud"]),
+      pick("voice-pick", "Voice", [["buttery", "Buttery"], ["airy", "Airy"], ["glassy", "Glassy"], ["rounded", "Rounded"]], voicePrefs.voice, function (v) { voicePrefs.voice = v; }),
+      pick("voice-rate", "Speed", [["0.85", "Slower"], ["1", "Normal speed"], ["1.15", "Faster"]], voicePrefs.rate, function (v) { voicePrefs.rate = Number(v); if (tts && tts.setRate) tts.setRate(voicePrefs.rate); })
+    ]);
   }
 
   function route() {
@@ -854,6 +950,7 @@ function normalizeClient(c, s, raw) {
   function render() {
     var r = route();
     if (timerId && r.view !== "play") { clearInterval(timerId); timerId = null; }
+    if (r.view !== "play" || (activeCase && activeCase.id !== r.id)) { micOff(); hush(); }
     app.textContent = "";
     setNav(r.view === "play" ? "library" : r.view);
     if (r.view === "guide") return renderGuide();
@@ -904,6 +1001,7 @@ function normalizeClient(c, s, raw) {
     var head = el("div", { class: "room-head" }, [
       el("div", { class: "who" }, [el("h2", { text: c.title }), el("p", { text: c.persona.name + " · " + c.persona.role + ", " + c.persona.company })]),
       session ? el("span", { class: "mode" + (session.mode === "live" ? " live" : ""), text: session.mode === "live" ? "Live client" : "Practice mode" }) : null,
+      tts && session ? el("button", { class: "btn sm", id: "stop-voice", hidden: !speaking, text: "Stop voice", onclick: hush }) : null,
       el("a", { class: "btn sm", href: "#library", text: "All cases" })
     ]);
     room.appendChild(head);
@@ -942,8 +1040,9 @@ function normalizeClient(c, s, raw) {
   function begin(mode) {
     session = newSession(activeCase, mode);
     session.turns.push({ who: "client", text: activeCase.brief, curveball: null, coach: "", revealed: [], at: Date.now() });
-    move = "ask";
+    move = "ask"; voiceMsg = ""; saidTurn = 0;
     render();
+    sayLatest();
     var ta = document.getElementById("composer-text"); if (ta) ta.focus();
   }
 
@@ -961,7 +1060,7 @@ function normalizeClient(c, s, raw) {
         if (t.text) kids.push(el("div", { class: "bubble" }, [t.text, t.curveball ? el("span", { class: "curveball" }, [el("b", { text: "New information: " }), t.curveball]) : null]));
         else if (t.curveball) kids.push(el("div", { class: "bubble" }, [el("span", { class: "curveball" }, [el("b", { text: "New information: " }), t.curveball])]));
         if (showCoach && t.coach) kids.push(el("div", { class: "coach", text: "Coach: " + t.coach }));
-        feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "by", text: c.persona.name.split(" ")[0] }), ].concat(kids)));
+        feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "by" }, [c.persona.name.split(" ")[0], tts ? el("button", { class: "play-line", text: "▶ Play", "aria-label": "Play this message", onclick: function () { say(lineText(t)); } }) : null])].concat(kids)));
       }
     });
     if (busy) feed.appendChild(el("div", { class: "msg client" }, [el("div", { class: "typing", id: "typing", text: c.persona.name.split(" ")[0] + " is thinking…" })]));
@@ -974,18 +1073,21 @@ function normalizeClient(c, s, raw) {
       moves.appendChild(el("button", { "data-move": k, "aria-pressed": String(move === k), text: MOVES[k].label, onclick: function () { move = k; document.querySelectorAll(".moves button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-move") === k)); }); hint.textContent = MOVES[k].hint; } }));
     });
     var hint = el("p", { class: "move-hint", text: MOVES[move].hint });
-    var ta = el("textarea", { id: "composer-text", placeholder: "Type what you'd say to the client…", "aria-label": "Your message" });
+    var ta = el("textarea", { id: "composer-text", placeholder: dict ? "Press Record and speak, or type what you'd say…" : "Type what you'd say to the client…", "aria-label": "Your message", class: recording ? "live" : "" });
     var draft = store("caseroom.draft." + c.id); if (draft) ta.value = draft;
-    ta.addEventListener("input", function () { store("caseroom.draft." + c.id, ta.value); });
+    ta.addEventListener("input", function () { store("caseroom.draft." + c.id, ta.value); if (!recording) micBase = ta.value.trim(); });
     ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
     var sendBtn = el("button", { class: "btn primary", id: "send-btn", disabled: busy, text: "Send", onclick: send });
     var stopBtn = busy ? el("button", { class: "btn", text: "Stop", onclick: function () { if (ctl) ctl.abort(); } }) : null;
     return el("div", { class: "composer" }, [
       moves, hint, ta,
+      el("p", { class: "move-hint", id: "voice-note", role: "status", text: dict ? voiceMsg || "Press Record, say your piece, then press Send." : micChecked ? "Recording isn't available here. It needs Chrome, Edge or the Claude desktop app, with the microphone allowed. You can type instead." : "" }),
+      voiceRow(),
       el("div", { class: "composer-row" }, [
+        dict ? el("button", { class: "mic" + (recording ? " on" : ""), id: "mic", disabled: busy, onclick: toggleMic }, [el("i", { "aria-hidden": "true" }), el("span", { text: recording ? "Stop recording" : "Record" })]) : null,
         el("span", { class: "spacer", text: "Ctrl/⌘ + Enter to send" }),
         stopBtn,
-        el("button", { class: "btn sm", disabled: busy || nextCurveball(c, session) === null, text: "Throw a curveball", onclick: function () { forceCurveball(c, session); render(); } }),
+        el("button", { class: "btn sm", disabled: busy || nextCurveball(c, session) === null, text: "Throw a curveball", onclick: function () { keepDraft(); forceCurveball(c, session); render(); if (voicePrefs.on) say(lineText(session.turns[session.turns.length - 1])); } }),
         el("button", { class: "btn sm danger", disabled: busy, text: "End and score", onclick: endCase }),
         sendBtn
       ])
@@ -993,11 +1095,19 @@ function normalizeClient(c, s, raw) {
   }
 
   function send() {
+    if (busy || sending) return;
+    if (!recording || !dict) return sendNow();
+    var s = session; sending = true;              // wait for the last spoken words before sending
+    Promise.race([dict.stop().catch(function () {}), new Promise(function (r) { setTimeout(r, 4000); })]).then(function () { sending = false; if (session === s && s && !s.endedAt) sendNow(); });
+  }
+
+  function sendNow() {
     if (busy) return;
     var ta = document.getElementById("composer-text");
     var text = (ta && ta.value || "").trim();
     if (!text) return;
     var c = activeCase, m = move;
+    micOff(); hush(); micBase = ""; voiceMsg = "";
     store("caseroom.draft." + c.id, "");
     if (session.mode === "live" && sample && !liveBlocked) return sendLive(c, m, text);
     var dir = directorFor(c, session, m, undefined, text);
@@ -1039,9 +1149,10 @@ function normalizeClient(c, s, raw) {
   function afterTurn() {
     if (session && session.concluded && !session.endedAt) {
       session.turns.push({ who: "system", text: "Case concluded. The client has what they needed.", at: Date.now() });
-      endCase(); return;
+      endCase(); sayLatest(); return;
     }
     render();
+    if (session && !session.endedAt && session.userTurns !== saidTurn) { saidTurn = session.userTurns; sayLatest(); }
   }
 
   function restoreDraft(text) { store("caseroom.draft." + activeCase.id, text); }
@@ -1049,6 +1160,7 @@ function normalizeClient(c, s, raw) {
 
   function endCase() {
     var c = activeCase;
+    micOff(); hush();
     session.endedAt = Date.now();
     if (timerId) { clearInterval(timerId); timerId = null; }
     session.score = offlineScore(c, session);
