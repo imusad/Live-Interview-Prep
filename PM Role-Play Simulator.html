@@ -947,7 +947,7 @@ function normalizeClient(c, s, raw) {
     return Promise.race([p, new Promise((r) => setTimeout(r, 5000))]).then((v) => { if (v) return attach(v); without(); if (!TOUCH || name === "dictation") p.then((x) => x && attach(x)); });
   }
   var appSound = false, soundKnown = false, soundSeen = false;
-  function drawSound() { var need = appSound && soundOff && !soundSeen; document.getElementById("sound-tip").hidden = !need; document.getElementById("sound-call").hidden = !need; }
+  function drawSound() { if (!soundOff && /^Sound is off/.test(voiceMsg || "")) voiceNote(keyMic ? KEY_HINT : ""); var need = appSound && soundOff && !soundSeen; document.getElementById("sound-tip").hidden = !need; document.getElementById("sound-call").hidden = !need; }
   var keyMic = false, soundOff = false, KEY_HINT = "Tap the box, then the microphone key on your keyboard, and talk. Tap Send when you're done.", helpTimer = 0;
   // Chosen by the viewer: read with the device's voice, which doesn't wait for the app's speaker button
   document.getElementById("own-voice").addEventListener("click", function () {
